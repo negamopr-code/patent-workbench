@@ -61,6 +61,19 @@ fetched WITH the extracted cookies must carry the SNlM0e CSRF token — only a
 signed-in page has one. And quarantine is lifted only after LIFT_AFTER
 consecutive failed CLI probes, never on a single auth-looking hiccup.
 
+PARK AFTER LOGIN (incident 2026-10-28/29, user 2026-11-01: "again you tiring
+me with this sign in troubles. we signed in some days ago"): the boot
+quarantine was the ONLY way into parked mode. A human re-login lifted the
+quarantine and the account then stayed in browser-refresh mode (Chromium on
+Google every REFRESH_SECS while the CLI used the same cookies elsewhere)
+until the next container restart. drawnformula, re-logged 10-28 16:28, died
+that way 10-29 04:39 (~12 h), while bubu/work2/work4, re-quarantined at the
+10-28 15:01 boot, stayed alive for days on snapshot rotation. Now the first
+successful browser save whose CLI probe is ALIVE parks the browser at once:
+relaunch it Google-blocked, set .quarantine, start the rotation clock. So a
+login lasts as long as the boot-quarantined ones do. PARK_AFTER_LOGIN=0 turns
+it off.
+
 The notebook.google.com rebrand widening mirrors scripts/nlm-login-via-cdp.py
 (f8e9a66): Google redirects some accounts off notebooklm.google.com, which the
 stock URL check would misread as "not logged in".
@@ -80,6 +93,7 @@ PB_URL = os.environ.get("PB_URL", "http://host.docker.internal:8099")
 REFRESH_SECS = int(os.environ.get("REFRESH_SECS", "900"))
 ROTATE_SECS = int(os.environ.get("ROTATE_SECS", "1800"))
 LIFT_AFTER = int(os.environ.get("LIFT_AFTER", "3"))
+PARK_AFTER_LOGIN = os.environ.get("PARK_AFTER_LOGIN", "1") != "0"
 ROTATE_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
 PROFILES_DIR = "/home/app/chrome-profiles"
@@ -569,6 +583,42 @@ def lift_quarantine(name, port, wipe_google_cookies=False):
     time.sleep(15)  # let it paint before the next probe/refresh touches CDP
 
 
+def park_browser(name, port):
+    """Put a freshly signed-in account into quarantine mode (see PARK AFTER LOGIN):
+    graceful stop of its Chromium (cookies flushed), relaunch with every
+    *.google.com mapped to 127.0.0.1 exactly like entrypoint.sh's boot launch,
+    .quarantine marker on, rotation clock reset so the first RotateCookies
+    comes ROTATE_SECS after the browser's own last rotation."""
+    pid = _chromium_pid(port)
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        for _ in range(30):
+            if _chromium_pid(port) is None:
+                break
+            time.sleep(0.5)
+    prof = f"{PROFILES_DIR}/{name}"
+    for lockf in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        try:
+            os.unlink(os.path.join(prof, lockf))
+        except OSError:
+            pass
+    open(_quar_path(name), "w").close()
+    open(_rot_path(name), "w").close()
+    subprocess.Popen(
+        ["chromium", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+         f"--user-data-dir={prof}", f"--remote-debugging-port={port}",
+         "--host-resolver-rules=MAP *.google.com 127.0.0.1",
+         "--no-first-run", "--no-default-browser-check", "--start-maximized",
+         "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print(f"[{name}] PARKED after login: CLI snapshot alive, browser relaunched "
+          f"off Google — session now renewed by snapshot rotation only")
+    time.sleep(10)
+
+
 BANNER_JS = """(function f(){if(!document.body)return setTimeout(f,200);
 if(document.getElementById('keeper-banner'))return;var d=document.createElement('div');d.id='keeper-banner';
 d.textContent=%s;d.style.cssText='position:fixed;top:0;left:0;right:0;z-index:2147483647;background:#b00020;'+
@@ -688,6 +738,13 @@ while True:
             if refresh(name, port):
                 any_ok = True
                 ever_ok.add(name)
+                if PARK_AFTER_LOGIN:
+                    pok, perr = cli_probe(name)
+                    if pok:
+                        park_browser(name, port)
+                    else:
+                        print(f"[{name}] saved, but CLI probe failed ({perr[:100]}) "
+                              f"— not parking yet, retry next cycle")
             else:
                 pending.append((name, port))
         except Exception as e:
