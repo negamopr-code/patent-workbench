@@ -466,4 +466,5 @@ class ClaudeSearchRequest(BaseModel):
     n_queries: int = 8
     use_web: bool = True                # extra Claude WebSearch lane
     use_citations: bool = True          # seed with the benchmark's citations
+    use_google: bool = False            # run queries on Google Patents from our IP (risks a block)
     dry_run: bool = False               # only list the picks, add nothing

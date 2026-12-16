@@ -59,7 +59,7 @@ def test_claude_search_adds_picks_as_tagged_candidates(client, monkeypatch):
     _bm(tid)
     db.add_documents(tid, ["CN2222222A"])
     seen_before = _stub_search(monkeypatch, in_tab=("CN2222222A",))
-    r = client.post(f"/api/tabs/{tid}/claude-search", json={"min_relevance": 5})
+    r = client.post(f"/api/tabs/{tid}/claude-search", json={"min_relevance": 5, "use_google": True})
     assert r.status_code == 200
     s = _wait(client, tid)
     run = s["runs"][0]
@@ -84,7 +84,7 @@ def test_claude_search_dry_run_adds_nothing(client, monkeypatch):
     tid = client.post("/api/tabs", json={"name": "t"}).json()["id"]
     _bm(tid)
     _stub_search(monkeypatch)
-    client.post(f"/api/tabs/{tid}/claude-search", json={"dry_run": True, "use_web": False})
+    client.post(f"/api/tabs/{tid}/claude-search", json={"dry_run": True, "use_web": False, "use_google": True})
     s = _wait(client, tid)
     assert s["runs"][0]["status"] == "done", s["runs"][0]
     assert s["runs"][0]["picks"] and not db.list_documents(tid)
@@ -132,13 +132,13 @@ def test_google_block_falls_back_to_claude_websearch(client, monkeypatch):
     def ask(prompt, model, tools=None, timeout=0):
         if "Design the search" in prompt:
             return {"queries": [{"q": "q1"}, {"q": "q2"}, {"q": "q3"}]}
-        if "rate-limiting" in prompt:
+        if "SEARCHES:" in prompt:
             return {"hits": [{"number": "US7777777B2", "title": "fb", "snippet": "fallback hit", "query": 2}]}
         if tools:
             return {"hits": []}
         return {"picks": [{"number": "US7777777B2", "relevance": 7, "why": "x"}]}
     monkeypatch.setattr(prior_search, "_ask", ask)
-    client.post(f"/api/tabs/{tid}/claude-search", json={"dry_run": True, "use_citations": False})
+    client.post(f"/api/tabs/{tid}/claude-search", json={"dry_run": True, "use_citations": False, "use_google": True})
     run = _wait(client, tid)["runs"][0]
     assert run["status"] == "done", run
     assert calls["gp"] == 1                                   # breaker: no hammering after the block
@@ -167,3 +167,34 @@ def test_run_reads_benchmark_features_from_db(client, monkeypatch):
     assert run["status"] == "done", run
     assert [f["id"] for f in run["meta"]["features"]["M"]] == ["M1"]
     assert [f["id"] for f in run["meta"]["features"]["A"]] == ["A1"]
+
+
+def test_default_search_never_queries_google(client, monkeypatch):
+    """Default lane: queries go through Claude WebSearch only — our IP never runs a
+    Google Patents search (8 queries got it blocked, killing every candidate fetch)."""
+    tid = client.post("/api/tabs", json={"name": "t"}).json()["id"]
+    _bm(tid)
+
+    def no_google(q, before=None, num=30):
+        raise AssertionError("Google Patents queried by default")
+    monkeypatch.setattr(prior_search, "search_google_patents", no_google)
+    tools_seen = []
+
+    def ask(prompt, model, tools=None, timeout=None):
+        tools_seen.append(tools)
+        if "SEARCHES:" in prompt:
+            return {"hits": [{"number": "US7777777B2", "title": "t", "snippet": "s", "query": 1}]}
+        if "POOL:" in prompt:
+            return {"picks": [], "refine": []}
+        return {"queries": [{"q": "a AND b", "aim": "x"}], "concepts": []}
+    monkeypatch.setattr(prior_search, "_ask", ask)
+    client.post(f"/api/tabs/{tid}/claude-search", json={"dry_run": True, "use_web": False,
+                                                       "use_citations": False, "before": "2020-01-01"})
+    for _ in range(200):
+        if not client.get(f"/api/tabs/{tid}/claude-search/status").json()["running"]:
+            break
+        time.sleep(0.02)
+    run = client.get(f"/api/tabs/{tid}/claude-search/status").json()["runs"][0]
+    assert run["status"] == "done", run
+    assert all(q.get("via") == "claude-websearch" for q in run["queries"]), run["queries"]
+    assert all("WebFetch" not in (t or []) for t in tools_seen)     # WebFetch = our IP

@@ -5650,7 +5650,8 @@ def _run_claude_search(tab_id: int, run_id: int, model: str,
         out = prior_search.run(tab_id, model, max_add=body.max_add,
                                min_relevance=body.min_relevance, before=body.before,
                                n_queries=body.n_queries, use_web=body.use_web,
-                               use_citations=body.use_citations, state=st)
+                               use_citations=body.use_citations,
+                               use_google=body.use_google, state=st)
         picks = out["picks"]
         if picks and not body.dry_run:
             picks = _claude_search_add(tab_id, picks)

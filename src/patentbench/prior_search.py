@@ -191,13 +191,12 @@ QUERIES_PROMPT = (
 
 PRIORITY_PROMPT = (
     "Look up patent publication {number} (e.g. on patents.google.com or Espacenet) with "
-    "WebSearch/WebFetch and give its EARLIEST PRIORITY date. Reply with ONLY JSON: "
+    "WebSearch and give its EARLIEST PRIORITY date. Reply with ONLY JSON: "
     "{{\"priority_date\":\"YYYY-MM-DD\"}} or {{\"priority_date\":null}} if not found."
 )
 
 FALLBACK_PROMPT = (
-    "Google Patents is rate-limiting our own search, so run these patent searches for "
-    "us with the WebSearch tool (e.g. prefix them with site:patents.google.com, or "
+    "Run these patent searches for us with the WebSearch tool (do NOT fetch pages) (e.g. prefix them with site:patents.google.com, or "
     "rephrase as plain keywords). Report the patent PUBLICATION numbers you actually "
     "see in the results — never invent one.{exclude}\nSEARCHES:\n{queries}\n"
     "Reply with ONLY JSON: {{\"hits\":[{{\"number\":\"...\",\"title\":\"...\","
@@ -372,7 +371,8 @@ def _pool_lines(pool: list[dict]) -> str:
 
 def run(tab_id: int, model: str, *, max_add: int = 25, min_relevance: float = 5,
         before: str | None = None, n_queries: int = 8, use_web: bool = True,
-        use_citations: bool = True, state: dict | None = None) -> dict:
+        use_citations: bool = True, use_google: bool = False,
+        state: dict | None = None) -> dict:
     """The whole search for one tab. Updates `state` (progress shown by the UI) and
     returns {queries, picks, before, pool_size}. Adding the picks to the tab is the
     CALLER's job (it owns the fetch pipeline)."""
@@ -429,7 +429,7 @@ def run(tab_id: int, model: str, *, max_add: int = 25, min_relevance: float = 5,
         step(f"priority date of {bm['number']} via Claude web search")
         try:
             pd = _ask(PRIORITY_PROMPT.format(number=bm["number"]), model,
-                      tools=["WebSearch", "WebFetch"], timeout=240)
+                      tools=["WebSearch"], timeout=240)
             v = str(pd.get("priority_date") or "")
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
                 before = v
@@ -458,7 +458,10 @@ def run(tab_id: int, model: str, *, max_add: int = 25, min_relevance: float = 5,
     def run_queries(qlist: list[dict], rnd: int) -> None:
         blocked: list[dict] = []
         for i, q in enumerate(qlist, 1):
-            if blocked or google_blocked():
+            # use_google=False (default since 2026-12-16): queries never touch Google from
+            # our IP — 8 xhr queries were enough to get the IP blocked, and then every
+            # candidate's full-text FETCH (which has no other source) failed for ~20+ min.
+            if not use_google or blocked or google_blocked():
                 blocked.append(q)
                 continue
             step(f"round {rnd}: query {i}/{len(qlist)} on Google Patents")
@@ -475,12 +478,13 @@ def run(tab_id: int, model: str, *, max_add: int = 25, min_relevance: float = 5,
                             "hits": 0, "new": 0, "error": str(e)[:200]})
             st["pool"] = len(pool)
         if blocked:   # Google said stop — run the rest through Claude's WebSearch (not our IP)
-            step(f"round {rnd}: Google Patents blocked — {len(blocked)} quer(ies) via Claude web search")
+            step(f"round {rnd}: {len(blocked)} quer(ies) via Claude web search"
+                 + ("" if not use_google else " (Google Patents blocked)"))
             try:
                 res = _ask(FALLBACK_PROMPT.format(
                     exclude=ex_note(),
                     queries="\n".join(f"{i}. {q['q']}" for i, q in enumerate(blocked, 1))),
-                    model, tools=["WebSearch", "WebFetch"])
+                    model, tools=["WebSearch"])
                 per: dict[int, list] = {}
                 for h in res.get("hits") or []:
                     n_ = patents.canonicalize(str(h.get("number") or ""))
@@ -511,7 +515,7 @@ def run(tab_id: int, model: str, *, max_add: int = 25, min_relevance: float = 5,
         step("Claude is searching the web for patents the queries may miss")
         try:
             web = _ask(WEB_PROMPT.format(n=20, exclude=ex_note()) + "\n\n" + bm_text, model,
-                       tools=["WebSearch", "WebFetch"])
+                       tools=["WebSearch"])
             hits = []
             for h in web.get("hits") or []:
                 n_ = patents.canonicalize(str(h.get("number") or ""))

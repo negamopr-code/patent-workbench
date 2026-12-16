@@ -310,7 +310,7 @@ function csRender(s) {
   html += `<details><summary>searches run</summary><table>${(r.queries || []).map(q =>
     `<tr><td>R${q.round}</td><td><code>${csEsc(q.q)}</code><br><span class="muted">${csEsc(q.aim)}</span></td>`
     + `<td>${q.error ? '⚠ ' + csEsc(q.error) : `${q.hits} hits, ${q.new} new`}`
-    + `${q.via === 'claude-websearch' ? '<br><span class="muted">via Claude web search (Google blocked)</span>' : ''}</td></tr>`).join('')}</table></details>`;
+    + `${q.via === 'claude-websearch' ? '<br><span class="muted">via Claude web search</span>' : ''}</td></tr>`).join('')}</table></details>`;
   out.innerHTML = html;
   const btn = $('cs-add');
   if (btn) btn.onclick = async () => {

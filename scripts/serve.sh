@@ -15,6 +15,21 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 docker build -f "$ROOT/deploy/Dockerfile" -t patent-bench "$ROOT"
+# Never kill a running 🔎 Claude prior-art search (2026-12-16: a redeploy killed the
+# user's run mid-way — tokens spent, nothing added). FORCE=1 overrides.
+if [ "${FORCE:-0}" != 1 ] && docker ps -q --filter name=^patent-bench$ | grep -q .; then
+  busy=$(docker exec patent-bench python3 -c "
+import json,urllib.request as u
+tabs=json.load(u.urlopen('http://127.0.0.1:8000/api/tabs'))
+tabs=tabs.get('tabs',tabs) if isinstance(tabs,dict) else tabs
+print(' '.join(str(t['id']) for t in tabs
+  if json.load(u.urlopen(f\"http://127.0.0.1:8000/api/tabs/{t['id']}/claude-search/status\")).get('running')))
+" 2>/dev/null || true)
+  if [ -n "$busy" ]; then
+    echo "REFUSING to redeploy: 🔎 Claude search running on tab(s) $busy — wait, or FORCE=1" >&2
+    exit 3
+  fi
+fi
 docker rm -f patent-bench 2>/dev/null || true
 docker network create nlm-net 2>/dev/null || true   # shared with nlm-slot-manager (watchdog reaches us without the Windows relay)
 docker run -d --name patent-bench --restart unless-stopped -p 8099:8000 --network nlm-net \
