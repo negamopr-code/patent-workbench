@@ -93,7 +93,7 @@
     <button id="in-add" class="btn primary">Add candidates</button>
 
     <!-- 🔎 the lane PARALLEL to the user's own list: Claude finds the candidates itself -->
-    <details id="cs-box" class="cs-box">
+    <details id="cs-box" class="cs-box" open>
       <summary title="Claude reads the benchmark, searches Google Patents itself (its own queries + the benchmark's citations + optional web search), screens the hits and adds the best as candidates — no numbers needed from you. Uses the 💬 chat model.">🔎 <b>Claude finds prior art</b> — no proposal needed</summary>
       <div class="cs-opts">
         <label title="Maximum candidates added per run">max <input id="cs-max" type="number" min="1" max="100" value="25"></label>
@@ -103,7 +103,7 @@
         <label title="Extra lane: Claude with web search, for vocabularies/fields the patent queries miss"><input type="checkbox" id="cs-web" checked> web search</label>
         <label title="Only list what Claude would add — add nothing"><input type="checkbox" id="cs-dry"> dry run</label>
       </div>
-      <label class="model-pick" title="Model that designs the queries, web-searches and screens the hits. Sonnet 5.5 = good default (≈1.5 min/run); Opus 5.5 = sharper screening, slower and costlier. Remembered per browser.">🤖 <select id="cs-model"></select></label>
+      <label class="model-pick" title="Model that designs the queries, web-searches and screens the hits. Sonnet 5.5 = good default (≈1.5 min/run); Opus 5.5 = sharper screening, slower and costlier. Remembered per browser.">🤖 Search model <select id="cs-model"></select></label>
       <button id="cs-start" class="btn primary small">🔎 Search now</button>
       <div id="cs-status" class="muted"></div>
       <div id="cs-result" class="cs-result"></div>
