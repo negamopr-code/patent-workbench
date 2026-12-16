@@ -284,6 +284,10 @@ def _features_text(feats: dict) -> str:
     return "\n\nBENCHMARK FEATURES (the user's own split):\n" + "\n\n".join(parts)
 
 
+# P ("plausibly present", snippet silent) credit. 0.5 squeezed every 11-MUST benchmark
+# under the floor — an abstract never quotes 11 features, so the screen's real signal is
+# which MUSTs look ABSENT (live run 2026-12-16: a Claude-9/10 hit scored 4.7).
+P_CREDIT = 0.75
 A_BONUS = 1.5     # max points the ADDITIONAL features can add on top of MUST coverage
 
 
@@ -312,7 +316,7 @@ def verify_quotes(pk: dict, hit: dict) -> dict:
 
 def score_pick(pk: dict, feats: dict) -> dict:
     """App-side score from Claude's per-feature marks, mirroring the workbench ranking:
-    weighted MUST coverage (Y=1, P=0.5) → 0-10, plus up to A_BONUS from ADDITIONAL
+    weighted MUST coverage (Y=1, P=P_CREDIT) → 0-10, plus up to A_BONUS from ADDITIONAL
     features present (absence never lowers it). Without M features → Claude's holistic
     relevance."""
     marks = pk.get("m") if isinstance(pk.get("m"), dict) else {}
@@ -327,7 +331,7 @@ def score_pick(pk: dict, feats: dict) -> dict:
     if feats["M"]:
         wm = sum(f["weight"] for f in feats["M"])
         cov = sum(f["weight"] for f in feats["M"] if f["id"] in m_y) \
-            + 0.5 * sum(f["weight"] for f in feats["M"] if f["id"] in m_p)
+            + P_CREDIT * sum(f["weight"] for f in feats["M"] if f["id"] in m_p)
         score = 10 * cov / wm
         if feats["A"] and a_hit:
             wa = sum(f["weight"] for f in feats["A"])

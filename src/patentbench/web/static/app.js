@@ -287,7 +287,7 @@ function csRender(s) {
   const dry = (r.params || {}).dry_run;
   const added = picks.filter(p => p.doc_id).length;
   st.textContent = `Last run ${when} · ${r.model} · ${(r.queries || []).length} searches · pool ${r.pool_size}`
-    + (r.before ? ` · priority < ${r.before}` : '')
+    + (r.before ? ` · priority < ${r.before}` : ' · ⚠ NO priority cut-off (date unknown — set “before”)')
     + (dry ? ` · DRY RUN: ${picks.length} pick(s)` : ` · ${added} added (${picks.length - added} already here)`);
   const cov = p => p.m_total
     ? `<br><span class="muted" title="MUST features shown in title/abstract: ${csEsc([...(p.m_yes || []), ...(p.m_partial || []).map(x => x + '?')].join(' ') || 'none')}`

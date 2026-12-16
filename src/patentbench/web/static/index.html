@@ -97,7 +97,7 @@
       <summary title="Claude reads the benchmark, searches Google Patents itself (its own queries + the benchmark's citations + optional web search), screens the hits and adds the best as candidates — no numbers needed from you. Uses the 💬 chat model.">🔎 <b>Claude finds prior art</b> — no proposal needed</summary>
       <div class="cs-opts">
         <label title="Maximum candidates added per run">max <input id="cs-max" type="number" min="1" max="100" value="25"></label>
-        <label title="Score floor (0-10): picks below are listed but not added. With benchmark features the score = weighted MUST coverage (0-10) + up to 1.5 for ADDITIONAL features; without features = Claude's overall relevance.">≥ <input id="cs-min" type="number" min="0" max="10" step="0.5" value="5">/10</label>
+        <label title="Score floor (0-10): picks below are listed but not added. With benchmark features the score = weighted MUST coverage (shown in title/abstract = 1, plausibly present = 0.75, looks absent = 0 → 0-10) + up to 1.5 for ADDITIONAL features; without features = Claude's overall relevance.">≥ <input id="cs-min" type="number" min="0" max="10" step="0.5" value="5">/10</label>
         <label title="Only documents with an EARLIER priority date. Empty = the benchmark's own priority date (if it is a patent number), else no cut-off.">before <input id="cs-before" type="date"></label>
         <label title="Seed the pool with the benchmark's cited / citing documents (Google Patents)"><input type="checkbox" id="cs-cit" checked> citations</label>
         <label title="Extra lane: Claude with web search, for vocabularies/fields the patent queries miss"><input type="checkbox" id="cs-web" checked> web search</label>
