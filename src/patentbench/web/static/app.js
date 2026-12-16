@@ -403,6 +403,49 @@ $('cs-start').onclick = async () => {
   csAttach(activeTab);
 };
 
+// 📋 Paste-in import: an answer copied from the Claude app → the publications it names →
+// confirmed ones become candidates (source 'claude-app'). Two calls to the same endpoint:
+// without `numbers` = preview, with `numbers` = add.
+$('pi-find').onclick = async () => {
+  const text = $('pi-text').value.trim();
+  const st = $('pi-status'), out = $('pi-result');
+  if (!text) { st.textContent = 'Paste the answer first.'; return; }
+  if (!activeTab) return;
+  const tabAtCall = activeTab;
+  st.textContent = 'reading…'; out.innerHTML = '';
+  const r = await api(`/api/tabs/${tabAtCall}/paste-import`, { method: 'POST', body: JSON.stringify({ text }) });
+  if (activeTab !== tabAtCall) return;
+  if (r.error || r.detail) { st.textContent = '⚠ ' + (r.error || r.detail); return; }
+  const items = r.items || [];
+  if (!items.length) { st.textContent = 'No publication numbers found in the pasted text.'; return; }
+  const fresh = items.filter(i => !i.in_tab && !i.is_benchmark);
+  st.textContent = `${items.length} publication(s) named · ${fresh.length} new for this tab`;
+  const row = i => {
+    const off = i.in_tab ? 'already in this tab' : i.is_benchmark ? 'this is the benchmark itself' : '';
+    const box = off ? `<span class="muted">${off}</span>`
+      : `<input type="checkbox" class="pi-pick" value="${csEsc(i.number)}" ${i.suspect ? '' : 'checked'}>`;
+    return `<tr><td>${box}</td><td><a href="https://patents.google.com/patent/${csEsc(i.number)}/en" target="_blank" rel="noopener">${csEsc(i.number)}</a>`
+      + (i.mentions > 1 ? ` <span class="muted">×${i.mentions}</span>` : '')
+      + (i.title ? `<br><span class="muted">${csEsc(i.title)}</span>` : '')
+      + (i.suspect ? `<br><span class="muted">⚠ ${csEsc(i.suspect)}</span>` : '') + `</td>`
+      + `<td>${(i.context || []).map(c => csEsc(c)).join('<br><br>') || '<span class="muted">only listed, no sentence about it</span>'}</td></tr>`;
+  };
+  out.innerHTML = `<table><tr><th></th><th>Publication</th><th>What the pasted answer says</th></tr>${items.map(row).join('')}</table>`
+    + (fresh.length ? `<button id="pi-add" class="btn primary small">➕ Add checked as candidates</button>` : '');
+  const btn = $('pi-add');
+  if (btn) btn.onclick = async () => {
+    const numbers = [...out.querySelectorAll('.pi-pick:checked')].map(c => c.value);
+    if (!numbers.length) return;
+    btn.disabled = true;
+    const res = await api(`/api/tabs/${tabAtCall}/paste-import`, { method: 'POST', body: JSON.stringify({ text, numbers }) });
+    btn.disabled = false;
+    if (res.error || res.detail) { st.textContent = '⚠ ' + (res.error || res.detail); return; }
+    st.textContent = `✓ added ${(res.added || []).length} candidate(s) — fetching their full text now`;
+    out.innerHTML = ''; $('pi-text').value = '';
+    refreshDocs();
+  };
+};
+
 // The 🔎 panel is otherwise pure client state (a scan's response held in memory), so a page
 // reload empties it even though every verdict is safe in the DB. Re-derive the last findings
 // from stored coverage so they survive a refresh / tab switch.
@@ -2260,6 +2303,14 @@ function renderDocs(allDocs) {
         cs.title = 'Found by 🔎 Claude prior-art search (not proposed by you)'
           + (why ? ` — ${why}` : '') + '. Snippet screen only; the deep read assesses it in full.';
         row1.appendChild(cs);
+      }
+      if (d.source === 'claude-app') {
+        const ca = document.createElement('span');
+        ca.className = 'chip csearch';
+        ca.textContent = '📋 Claude app';
+        ca.title = 'Named in an answer pasted from the Claude app (📋 paste-in import), not yet judged by this tool.'
+          + (d.import_note ? `\n\nWhat the pasted answer said:\n${d.import_note}` : '');
+        row1.appendChild(ca);
       }
       if (d.source === 'cross-tab') {
         const xt = document.createElement('span');

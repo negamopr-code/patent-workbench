@@ -468,3 +468,11 @@ class ClaudeSearchRequest(BaseModel):
     use_citations: bool = True          # seed with the benchmark's citations
     use_google: bool = False            # run queries on Google Patents from our IP (risks a block)
     dry_run: bool = False               # only list the picks, add nothing
+
+
+class PasteImportRequest(BaseModel):
+    """📋 Paste-in import: an answer copied from the Claude app. Without `numbers` the
+    call only previews what was found; with `numbers` those (a subset of the preview)
+    are added as source='claude-app' candidates."""
+    text: str
+    numbers: list[str] | None = None

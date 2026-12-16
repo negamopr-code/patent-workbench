@@ -227,6 +227,14 @@ def _conn():
             con.execute("ALTER TABLE documents ADD COLUMN score_model TEXT")
         if "nlm_source_notebook" not in dcols:
             con.execute("ALTER TABLE documents ADD COLUMN nlm_source_notebook TEXT")
+        if "import_note" not in dcols:     # 📋 paste-in import: what the pasted answer said
+            try:        # two first requests after a deploy can race on this migration
+                con.execute("ALTER TABLE documents ADD COLUMN import_note TEXT")
+            except sqlite3.OperationalError:
+                pass
+        con.execute("CREATE TABLE IF NOT EXISTS paste_imports(id INTEGER PRIMARY KEY, "
+                    "tab_id INTEGER NOT NULL, ts INTEGER NOT NULL, text TEXT NOT NULL, "
+                    "numbers TEXT)")
         if "nlm_source_id" not in dcols:   # which NLM source this doc was imported from
             con.execute("ALTER TABLE documents ADD COLUMN nlm_source_id TEXT")
         if "nlm_score" not in dcols:        # NotebookLM's own match rating (vs Claude's score)
@@ -359,6 +367,19 @@ def add_documents(tab_id: int, numbers: list[str], source: str = "manual") -> di
     return {"inserted": inserted, "skipped": skipped}
 
 
+def set_import_note(doc_id: int, note: str) -> None:
+    with _conn() as c:
+        c.execute("UPDATE documents SET import_note=? WHERE id=?", (note, doc_id))
+
+
+def paste_import_save(tab_id: int, text: str, numbers: list[str]) -> int:
+    """Keep the pasted answer verbatim — it is the provenance of every 'claude-app' candidate."""
+    with _conn() as c:
+        cur = c.execute("INSERT INTO paste_imports(tab_id, ts, text, numbers) VALUES(?,?,?,?)",
+                        (tab_id, _now(), text, json.dumps(numbers)))
+        return cur.lastrowid
+
+
 def add_text_document(tab_id: int, number: str, title: str | None, content: str,
                       nlm_source_id: str | None = None,
                       nlm_source_notebook: str | None = None) -> int | None:
@@ -395,7 +416,7 @@ def list_documents(tab_id: int, full: bool = False) -> list[dict]:
             "score, score_note, scored_at, score_model, feature_scores, "
             "digest_model, text_model, figures_n, "
             "nlm_score, nlm_score_note, nlm_scored_at, "
-            "nlm_source_notebook, shortlisted, nlm_rank, additional_scores, "
+            "nlm_source_notebook, shortlisted, nlm_rank, additional_scores, import_note, "
             "nlm_screened_at, nlm_screen_state, "
             "length(abstract) AS abstract_len, length(claims) AS claims_len, "
             "length(description) AS description_len, length(digest) AS digest_len, "

@@ -109,6 +109,14 @@
       <div id="cs-result" class="cs-result"></div>
     </details>
 
+    <details id="pi-box" class="cs-box">
+      <summary title="The Claude app searches and reads patents on Anthropic's side, so Google Patents / Espacenet never block it. Run your prior-art question there, copy the whole answer, paste it here: the tool pulls out every publication it names (with the sentences that argue for it) and adds the ones you confirm as candidates for the usual drill. No model call, no tokens.">📋 <b>Paste a Claude-app answer</b> — import the documents it found</summary>
+      <textarea id="pi-text" rows="5" placeholder="Paste the whole answer from the Claude app here (text, tables, links — anything). Nothing is sent anywhere; the numbers are read locally."></textarea>
+      <button id="pi-find" class="btn primary small">📋 Find the documents</button>
+      <span id="pi-status" class="muted"></span>
+      <div id="pi-result" class="cs-result"></div>
+    </details>
+
     <div id="dropzone" class="dropzone slim">
       <p>📷 Drop <b>one or many photos of a document list</b>, a PDF or a .txt
         <label class="btn small">Choose files<input id="in-file" type="file" hidden multiple

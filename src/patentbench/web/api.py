@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import (citations, claude_bridge, db, extract, fetcher, figures, kgraph,
-                lessons, nlm_bridge, patents, prior_search)
+                lessons, nlm_bridge, patents, prior_search, paste_import)
 from . import schemas
 
 UPLOADS = os.environ.get("PB_UPLOADS", "/data/uploads")
@@ -5615,14 +5615,15 @@ def cross_tab_scan_status(tab_id: int):
 _CSEARCH_STATE: dict[int, dict] = {}
 
 
-def _claude_search_add(tab_id: int, picks: list[dict]) -> list[dict]:
+def _claude_search_add(tab_id: int, picks: list[dict],
+                       source: str = "claude-search") -> list[dict]:
     """Insert picks as source='claude-search' candidates. Numbers already fetched in
     another tab are copied (token-free, the reuse modal's default answer — nobody is
     there to ask), the rest go through the normal fetch pipeline (which also mirrors
     them into the tab's notebook exactly like a manual add). Returns the picks with
     doc_id set (None = was already in the tab)."""
     nums = [p["number"] for p in picks]
-    res = db.add_documents(tab_id, nums, source="claude-search")
+    res = db.add_documents(tab_id, nums, source=source)
     ids_by_num = {}
     for doc_id in res["inserted"]:
         d = db.get_document(doc_id)
@@ -5723,6 +5724,59 @@ def claude_search_add_ep(tab_id: int, body: schemas.DocumentsAdd):
         raise HTTPException(400, "no numbers")
     picks = _claude_search_add(tab_id, [{"number": n} for n in nums])
     return {"added": [p for p in picks if p.get("doc_id")]}
+
+
+# ---------------------------------------------------------------- 📋 paste-in import
+# The Claude APP searches and reads prior art on Anthropic's side (our IP never
+# touches Google Patents), but cannot be called from a program — so the bridge is
+# the clipboard. Paste the answer → preview the publications it names with the
+# sentences that argue for them → the confirmed ones become ordinary candidates
+# (source='claude-app') and go through the usual drill. No model call.
+def _paste_preview(tab_id: int, text: str) -> list[dict]:
+    items = paste_import.parse(text)
+    bm = db.get_benchmark(tab_id) or {}
+    bm_base = paste_import.base(patents.canonicalize(bm["number"])) if bm.get("number") else None
+    have = {paste_import.base(d["number"]): d["number"] for d in db.list_documents(tab_id)}
+    for it in items:
+        b = paste_import.base(it["number"])
+        it["is_benchmark"] = bool(bm_base and b == bm_base)
+        it["in_tab"] = have.get(b)
+    return items
+
+
+@app.post("/api/tabs/{tab_id}/paste-import")
+def paste_import_ep(tab_id: int, body: schemas.PasteImportRequest):
+    _tab_or_404(tab_id)
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(400, "nothing pasted")
+    items = _paste_preview(tab_id, text)
+    if body.numbers is None:
+        return {"items": items}
+    want = set(body.numbers)
+    chosen = [it for it in items if it["number"] in want and not it["in_tab"]
+              and not it["is_benchmark"]]
+    if not chosen:
+        return {"added": [], "error": "nothing new to add"}
+    picks = _claude_search_add(tab_id, [{"number": it["number"]} for it in chosen],
+                               source="claude-app")
+    by_num = {it["number"]: it for it in chosen}
+    added = [p for p in picks if p.get("doc_id")]
+    for p in added:
+        note = paste_import.note_for(by_num[p["number"]])
+        if note:
+            db.set_import_note(p["doc_id"], note)
+    db.paste_import_save(tab_id, text, [p["number"] for p in added])
+    if added:
+        lines = "\n".join(
+            f"• {p['number']}" + (f" — {(by_num[p['number']].get('context') or [''])[0][:220]}"
+                                  if by_num[p['number']].get('context') else "")
+            for p in added[:20])
+        db.append_message(tab_id, "s",
+            f"📋 Paste-in import from the Claude app: added {len(added)} candidate(s) "
+            f"(named in the pasted answer; not yet read by this tool — the full-text read "
+            f"decides):\n{lines}" + (f"\n… +{len(added) - 20} more" if len(added) > 20 else ""))
+    return {"added": added}
 
 
 @app.post("/api/tabs/{tab_id}/digest-rescore")
