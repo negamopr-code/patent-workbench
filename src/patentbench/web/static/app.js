@@ -289,7 +289,13 @@ function csRender(s) {
   st.textContent = `Last run ${when} · ${r.model} · ${(r.queries || []).length} searches · pool ${r.pool_size}`
     + (r.before ? ` · priority < ${r.before}` : '')
     + (dry ? ` · DRY RUN: ${picks.length} pick(s)` : ` · ${added} added (${picks.length - added} already here)`);
-  const row = (p, addable) => `<tr><td class="rel">${p.relevance}/10</td>`
+  const cov = p => p.m_total
+    ? `<br><span class="muted" title="MUST features shown in title/abstract: ${csEsc([...(p.m_yes || []), ...(p.m_partial || []).map(x => x + '?')].join(' ') || 'none')}`
+      + ` · ADDITIONAL: ${csEsc((p.a_hit || []).join(' ') || 'none')} (? = plausibly present)">`
+      + `M ${(p.m_yes || []).length}${(p.m_partial || []).length ? '+' + p.m_partial.length + '?' : ''}/${p.m_total}`
+      + (p.a_total ? ` · A ${(p.a_hit || []).length}/${p.a_total}` : '') + `</span>`
+    : '';
+  const row = (p, addable) => `<tr><td class="rel">${p.relevance}/10${cov(p)}</td>`
     + `<td><a href="https://patents.google.com/patent/${encodeURIComponent(p.number)}/en" target="_blank">${csEsc(p.number)}</a>`
     + (p.priority_date ? ` <span class="muted">${csEsc(p.priority_date)}</span>` : '')
     + `<br><span class="muted">${csEsc(p.title)}</span></td><td>${csEsc(p.why)}`
@@ -297,12 +303,14 @@ function csRender(s) {
     + `<td>${addable ? `<input type="checkbox" class="cs-pick" value="${csEsc(p.number)}">` : (p.doc_id ? '✓' : '')}</td></tr>`;
   const addable = dry ? picks : rej;
   let html = '';
+  html += csHeatmap(r, picks);
   if (picks.length) html += `<b>${dry ? 'Would add' : 'Picks'}</b><table>${picks.map(p => row(p, dry)).join('')}</table>`;
   if (rej.length) html += `<details><summary>${rej.length} below the floor / over the cap</summary><table>${rej.map(p => row(p, true)).join('')}</table></details>`;
   if (addable.length) html += `<button id="cs-add" class="btn small">➕ Add checked</button>`;
   html += `<details><summary>searches run</summary><table>${(r.queries || []).map(q =>
     `<tr><td>R${q.round}</td><td><code>${csEsc(q.q)}</code><br><span class="muted">${csEsc(q.aim)}</span></td>`
-    + `<td>${q.error ? '⚠ ' + csEsc(q.error) : `${q.hits} hits, ${q.new} new`}</td></tr>`).join('')}</table></details>`;
+    + `<td>${q.error ? '⚠ ' + csEsc(q.error) : `${q.hits} hits, ${q.new} new`}`
+    + `${q.via === 'claude-websearch' ? '<br><span class="muted">via Claude web search (Google blocked)</span>' : ''}</td></tr>`).join('')}</table></details>`;
   out.innerHTML = html;
   const btn = $('cs-add');
   if (btn) btn.onclick = async () => {
@@ -314,6 +322,31 @@ function csRender(s) {
     st.textContent += ` · +${(res.added || []).length} added by hand`;
     refreshDocs();
   };
+}
+
+// PatGrid-style overview: picks × benchmark features, Y (quote-verified) / P (plausible).
+// Shows at a glance which MUST features no hit covers yet = where the search has a gap.
+function csHeatmap(r, picks) {
+  const f = (r.meta || {}).features;
+  if (!f || !picks.length || !(f.M || []).length) return '';
+  const cols = [...(f.M || []), ...(f.A || [])];
+  const head = cols.map(c => `<th class="${c.id[0] === 'M' ? 'hm-m' : 'hm-a'}" title="${csEsc(c.name)} (w${c.weight})">${c.id}</th>`).join('');
+  const body = picks.map(p => {
+    const y = new Set(p.m_yes || []), pp = new Set(p.m_partial || []), a = new Set(p.a_hit || []);
+    const q = p.quotes || {};
+    return `<tr><td class="hm-num">${csEsc(p.number)}</td>` + cols.map(c => {
+      const k = y.has(c.id) ? 'y' : pp.has(c.id) || a.has(c.id) ? 'p' : '';
+      const tip = k === 'y' ? `“${q[c.id] || ''}”` : k === 'p' ? 'plausibly present (snippet silent / implied)' : 'not seen';
+      return `<td class="hm-${k || 'n'}" title="${csEsc(c.id + ': ' + tip)}"></td>`;
+    }).join('') + '</tr>';
+  }).join('');
+  const gaps = (f.M || []).filter(c => !picks.some(p => (p.m_yes || []).includes(c.id)));
+  return `<details open><summary>🗺 Feature heatmap (green = shown, with quote · amber = plausible)`
+    + (gaps.length ? ` — <b>no hit shows ${gaps.map(g => g.id).join(', ')} yet</b>` : '') + `</summary>`
+    + `<div class="hm-wrap"><table class="hm"><tr><th></th>${head}</tr>${body}</table></div></details>`
+    + (((r.meta || {}).concepts || []).length
+      ? `<details><summary>concept sets Claude searched with</summary>${(r.meta.concepts).map(c =>
+          `<div><b>${csEsc(c.feature)}</b>: ${csEsc((c.terms || []).join(' · '))}</div>`).join('')}</details>` : '');
 }
 
 async function csAttach(id) {

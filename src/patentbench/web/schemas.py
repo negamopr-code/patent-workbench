@@ -463,7 +463,7 @@ class ClaudeSearchRequest(BaseModel):
     max_add: int = 25                   # cap on candidates added per run
     min_relevance: float = 5            # triage floor (0-10) for a pick to be added
     before: str | None = None           # 'YYYY-MM-DD' priority cut-off; None → benchmark's
-    n_queries: int = 10
+    n_queries: int = 8
     use_web: bool = True                # extra Claude WebSearch lane
     use_citations: bool = True          # seed with the benchmark's citations
     dry_run: bool = False               # only list the picks, add nothing

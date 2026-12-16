@@ -93,3 +93,60 @@ def test_claude_search_dry_run_adds_nothing(client, monkeypatch):
 def test_claude_search_needs_ready_benchmark(client):
     tid = client.post("/api/tabs", json={"name": "t"}).json()["id"]
     assert client.post(f"/api/tabs/{tid}/claude-search", json={}).status_code == 400
+
+
+def test_score_follows_must_additional_split():
+    f = {"M": [{"id": "M1", "weight": 5}, {"id": "M2", "weight": 1}],
+         "A": [{"id": "A1", "weight": 3}, {"id": "A2", "weight": 3}], "W": []}
+    full = prior_search.score_pick({"m": {"M1": "Y", "M2": "Y"}, "relevance": 4}, f)
+    assert full["relevance"] == 10.0                     # all MUSTs → 10 regardless of Claude
+    rich_a = prior_search.score_pick({"m": {"M2": "Y"}, "a": ["A1", "A2"], "relevance": 9}, f)
+    assert rich_a["relevance"] < 5                       # ADDITIONAL can't stand in for MUST
+    no_a = prior_search.score_pick({"m": {"M1": "Y", "M2": "P"}}, f)
+    with_a = prior_search.score_pick({"m": {"M1": "Y", "M2": "P"}, "a": ["A1"]}, f)
+    assert with_a["relevance"] > no_a["relevance"]       # A only ever adds
+    assert prior_search.score_pick({"relevance": 6}, {"M": [], "A": [], "W": []})["relevance"] == 6
+
+
+def test_features_split_and_prompt():
+    bm = {"features_json": '[{"name":"core","weight":5,"kind":"M"},{"name":"extra","weight":2,"kind":"A"},'
+                           '{"name":"untyped","weight":1}]'}
+    f = prior_search._features(bm)
+    assert [x["id"] for x in f["M"]] == ["M1", "M2"] and [x["id"] for x in f["A"]] == ["A1"]
+    t = prior_search._features_text(f)
+    assert "MUST features" in t and "M1 [w5] core" in t and "A1 [w2] extra" in t
+
+
+def test_google_block_falls_back_to_claude_websearch(client, monkeypatch):
+    tid = client.post("/api/tabs", json={"name": "t"}).json()["id"]
+    _bm(tid)
+    calls = {"gp": 0}
+
+    def blocked(q, before=None, num=30):
+        calls["gp"] += 1
+        raise prior_search.GoogleBlocked("HTTP 503")
+    monkeypatch.setattr(prior_search, "search_google_patents", blocked)
+
+    def ask(prompt, model, tools=None, timeout=0):
+        if "Design the search" in prompt:
+            return {"queries": [{"q": "q1"}, {"q": "q2"}, {"q": "q3"}]}
+        if "rate-limiting" in prompt:
+            return {"hits": [{"number": "US7777777B2", "title": "fb", "snippet": "fallback hit", "query": 2}]}
+        if tools:
+            return {"hits": []}
+        return {"picks": [{"number": "US7777777B2", "relevance": 7, "why": "x"}]}
+    monkeypatch.setattr(prior_search, "_ask", ask)
+    client.post(f"/api/tabs/{tid}/claude-search", json={"dry_run": True, "use_citations": False})
+    run = _wait(client, tid)["runs"][0]
+    assert run["status"] == "done", run
+    assert calls["gp"] == 1                                   # breaker: no hammering after the block
+    via = {q["q"]: q.get("via") for q in run["queries"]}
+    assert via["q2"] == "claude-websearch" and via["q3"] == "claude-websearch"
+    assert [p["number"] for p in run["picks"]] == ["US7777777B2"]
+
+
+def test_quote_verification_downgrades_unquoted_yes():
+    hit = {"title": "Battery pack", "snippet": "an overcurrent counter is incremented while discharging"}
+    pk = {"m": {"M1": "Y", "M2": "Y"}, "q": {"M1": "Overcurrent counter is incremented", "M2": "made-up words"}}
+    v = prior_search.verify_quotes(pk, hit)
+    assert v["m"] == {"M1": "Y", "M2": "P"} and list(v["quotes"]) == ["M1"]

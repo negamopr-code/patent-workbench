@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS claude_search(
   picks TEXT,                               -- JSON [{number,relevance,why,found_by,doc_id?}]
   rejected TEXT,                            -- JSON picks below the floor / over the cap
   pool_size INTEGER,
+  meta TEXT,                                -- JSON {features:{M,A,W}, concepts:[…]}
   error TEXT);
 CREATE INDEX IF NOT EXISTS idx_messages_tab ON messages(tab_id, id);
 CREATE INDEX IF NOT EXISTS idx_documents_tab ON documents(tab_id, id);
@@ -203,6 +204,9 @@ def _conn():
             con.execute("ALTER TABLE benchmark ADD COLUMN progress TEXT")
         if "features_json" not in cols:    # weighted target features [{name,weight}]
             con.execute("ALTER TABLE benchmark ADD COLUMN features_json TEXT")
+        cscols = {r[1] for r in con.execute("PRAGMA table_info(claude_search)")}
+        if cscols and "meta" not in cscols:     # 🔎 feature list + concept sets per run
+            con.execute("ALTER TABLE claude_search ADD COLUMN meta TEXT")
         tetcols = {r[1] for r in con.execute("PRAGMA table_info(tet_doc)")}
         if tetcols and "status" not in tetcols:   # scanned-PDF OCR support
             con.execute("ALTER TABLE tet_doc ADD COLUMN status TEXT NOT NULL DEFAULT 'ready'")
@@ -1412,7 +1416,7 @@ def claude_search_runs(tab_id: int, limit: int = 10) -> list[dict]:
     out = []
     for r in rows:
         d = dict(r)
-        for k in ("params", "queries", "picks", "rejected"):
+        for k in ("params", "queries", "picks", "rejected", "meta"):
             d[k] = json.loads(d[k]) if d.get(k) else None
         out.append(d)
     return out

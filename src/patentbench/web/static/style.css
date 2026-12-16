@@ -561,3 +561,11 @@ textarea, select, input[type="text"] {
 .cs-result .rel { font-weight: bold; white-space: nowrap; }
 .cs-log { white-space: pre-wrap; font-family: monospace; font-size: 11px; max-height: 140px; overflow: auto; }
 .chip.csearch { color: #6cb6ff; border-color: #6cb6ff; cursor: help; }
+.hm-wrap { overflow-x: auto; }
+.cs-result table.hm { width: auto; border-collapse: collapse; }
+.hm th { font-size: 10px; padding: 1px 2px; font-weight: normal; cursor: help; }
+.hm th.hm-m { color: var(--ok); font-weight: bold; }
+.hm td { width: 14px; height: 14px; padding: 0; border: 1px solid var(--line, #333); }
+.hm td.hm-num { width: auto; font-size: 10px; padding: 0 4px; white-space: nowrap; border: none; }
+.hm td.hm-y { background: #2e9e5b; }
+.hm td.hm-p { background: #c9952e; opacity: .7; }

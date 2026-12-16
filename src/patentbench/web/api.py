@@ -5657,7 +5657,7 @@ def _run_claude_search(tab_id: int, run_id: int, model: str,
         added = [p for p in picks if p.get("doc_id")]
         db.claude_search_finish(run_id, "done", before=out["before"], queries=out["queries"],
                                 picks=picks, rejected=out["rejected"],
-                                pool_size=out["pool_size"])
+                                pool_size=out["pool_size"], meta=out.get("meta"))
         lines = "\n".join(f"• {p['number']} — {p['relevance']:g}/10 — {p['why']}"
                           for p in picks[:15])
         more = len(picks) - 15
