@@ -103,8 +103,8 @@
         <label title="Extra lane: Claude with web search, for vocabularies/fields the patent queries miss"><input type="checkbox" id="cs-web" checked> web search</label>
         <label title="Only list what Claude would add — add nothing"><input type="checkbox" id="cs-dry"> dry run</label>
       </div>
+      <label class="model-pick" title="Model that designs the queries, web-searches and screens the hits. Sonnet 5.5 = good default (≈1.5 min/run); Opus 5.5 = sharper screening, slower and costlier. Remembered per browser.">🤖 <select id="cs-model"></select></label>
       <button id="cs-start" class="btn primary small">🔎 Search now</button>
-      <span class="muted">model = the 💬 chat model</span>
       <div id="cs-status" class="muted"></div>
       <div id="cs-result" class="cs-result"></div>
     </details>

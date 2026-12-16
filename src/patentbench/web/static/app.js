@@ -330,7 +330,7 @@ async function csAttach(id) {
 $('cs-start').onclick = async () => {
   if (!activeTab) return;
   const body = {
-    model: $('model').value,
+    model: $('cs-model').value,
     max_add: +$('cs-max').value || 25,
     min_relevance: +$('cs-min').value,
     before: $('cs-before').value || null,
@@ -960,6 +960,18 @@ async function loadSkills() {
     }
   }
   sel.value = skillsMeta.default_model;
+  // 🔎 Claude search has its OWN model pick (not the chat model): remembered per browser
+  const csSel = $('cs-model');
+  csSel.innerHTML = '';
+  for (const m of skillsMeta.models || []) {
+    const o = document.createElement('option');
+    o.value = m; o.textContent = m.replace('claude-', '');
+    csSel.appendChild(o);
+  }
+  const csSaved = localStorage.getItem('pb_cs_model');
+  csSel.value = (skillsMeta.models || []).includes(csSaved) ? csSaved
+    : ((skillsMeta.models || []).includes('claude-sonnet-5-5') ? 'claude-sonnet-5-5' : skillsMeta.default_model);
+  csSel.onchange = () => localStorage.setItem('pb_cs_model', csSel.value);
   setReadModel(skillsMeta.default_read_model || 'claude-sonnet-4-6');
   const fmt = $('answer-format');
   fmt.innerHTML = '';
