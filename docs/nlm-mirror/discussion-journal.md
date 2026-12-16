@@ -3775,3 +3775,67 @@ for this account (or the window is longer than the ~6-12h estimate). WO201513981
 of 4.0 remains unconfirmed and unrefuted; t13's recall (7/22, 32%, FAIL) is unchanged. Not
 retrying again this session without a fresh user request — leaving it in the next sweep's
 follow-up queue per standing doctrine (quota-abort is silent success-so-far, no retry loop).
+
+## 2026-12-16 ~15:20–16:10 UTC — VM crashes (C: full), paste-in import from the Claude app, EPO keys blocked by the VPN address
+
+**USER (verbatim):** "you crashed several times, figure why and what to do"
+
+**Finding.** Not a Claude/tool fault: the whole WSL/Docker VM died with kernel panics 3× today
+(09:21, 13:03, 15:03 UTC). Panic reports in `C:\Users\hp\AppData\Local\Temp\wsl-crashes\`: every
+process incl. init killed by SIGBUS at once, plus `-ENOMEM` on a kernel worker. Containers used
+4.7 of 8 GB, no OOM kill. Windows C: was 471/476 GB used. Each unclean VM death left its
+`swap.vhdx` behind in Windows Temp (12 orphans, ~27 GB). Link "C: full → panic" is an inference,
+no log line says "disk full".
+
+**USER:** "how to do it exactly?" → gave PowerShell delete for orphan swap files + diskpart
+`compact vdisk` steps for docker_data.vhdx (100 GB file / 77 GB used) and Ubuntu ext4.vhdx
+(92.5 GB / 72 GB used), ≈43 GB reclaimable.
+
+**USER:** "yes, delete the 10 orphan swap files" → deleted 12 (10 big + two 36 MB), C: 3.5 → 32 GB free.
+
+**USER:** "btw. you said last time, that memory problem will never come back" / "and here we go
+again" / "I do not know in which of projects, but it was definitely documented in nlm journal
+(as we do for absolutely all projects)" → searched transcripts (only back to 11-17) and the
+journal mirrors of 8 projects: sentence not found. Accepted the point: the 11-15 fix covered RAM
+inside the VM (still holds), it did not cover the Windows disk, although the 11-15 note already
+said "C: is 95 % full". Lesson: never promise "never"; say what a fix covers and what it does not.
+
+**USER:** "add the C: free-space line and orphan swap cleanup to bootstrap" → done
+(`~/.claude/scripts/disk-line.sh`, called by session-bootstrap.sh; warns under 15 GB).
+
+**USER (verbatim):** "you have problems with spacenet and google blocking and all this BS. at the
+same time when I launch in the claude application itself I am getting it quicly with not issues
+whatsoever: [pasted a full Claude-app prior-art run on EP4746243A1: claim 1 → EP 2 562 905 A1
+(Makita), EP 3 151 329 A1 (Hitachi Koki), EP 2 017 917 A2 (Black & Decker); claim 15 →
+EP 2 562 895 A1 (Makita) + EP 2 017 917 A2 as the two-document problem-solution attack; support:
+TI BQ769x0/BQ76952 datasheets, CN 104184132 A, WO 2009/056903 A1, US 2014/0347774 A1] . why then
+not to simply integrate possibility to search via claude application for our our tool in order to
+come up with good documents candidates and then do our usual drill?"
+
+**Answer.** In the Claude app both the search AND the page reads run on Anthropic's servers, so
+Google Patents never sees our address and Claude judges from full text. In our tool only the
+search is on Anthropic's side; the `claude` CLI page-reading tool fetches from OUR address (the
+blocked one), so the 🔎 lane ranks from titles/snippets only, in a fixed pipeline. The app cannot
+be called from a program. Two routes: (1) paste-in import — free; (2) the same search through the
+Claude API's server-side search + page-reading tools — needs an API key with paid credits, cost
+per run not measured.
+
+**USER:** "yes, build the paste-in import" → **shipped 735ef7f, live on :8099.** Candidates pane →
+"📋 Paste a Claude-app answer": paste the whole answer → preview of every publication it names with
+the sentences that argue for it (kind-code variants merged, CN single-letter kinds kept, chip part
+numbers like BQ76952 ignored, CN priority application numbers flagged and unchecked, benchmark and
+already-present documents marked) → confirmed ones become candidates with source `claude-app`, a
+"📋 Claude app" badge whose tooltip carries the pasted reasoning, and go through the normal fetch +
+NLM export. No model call. Pasted text kept verbatim in table `paste_imports`. Tests: 275 passed.
+DB backed up first: `/data/backups/workbench-20261216-pre-paste-import.db`.
+
+**USER (verbatim):** ""With route 1 we still need the EPO developer keys" I already provided it to you"
+
+**Finding.** Correct: `secrets/epo-ops.env` was saved 14:59 UTC, four minutes before the 15:03
+crash; no code used it yet. Tested the keys now: the EPO token endpoint itself answers
+`403 cf-mitigated: challenge` (Cloudflare) for every client signature tried — before the keys are
+even looked at. **Root cause of the blocks:** this machine's traffic leaves through
+169.150.197.109 = Datacamp/DataPacket, Zürich — a data-centre (VPN) address. Cloudflare at
+ops.epo.org / register.epo.org / data.epo.org and Google's "Sorry" page block such addresses;
+developers.epo.org answers 200. So the keys cannot work while traffic goes out through that
+address. EPO full-text source NOT built yet (cannot be tested live until the address changes).
