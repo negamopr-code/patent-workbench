@@ -156,6 +156,23 @@ CREATE TABLE IF NOT EXISTS nlm_claims(
   answer TEXT NOT NULL,               -- raw NotebookLM answer, verbatim
   claims TEXT NOT NULL,               -- JSON {doc_id: {feat_idx: [status, quote]}}
   ts INTEGER NOT NULL);
+-- 🔎 Claude prior-art search runs (the lane parallel to user-proposed candidates):
+-- what Claude searched, what it picked and why — the provenance of every
+-- source='claude-search' candidate.
+CREATE TABLE IF NOT EXISTS claude_search(
+  id INTEGER PRIMARY KEY,
+  tab_id INTEGER NOT NULL REFERENCES tabs(id) ON DELETE CASCADE,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  status TEXT NOT NULL DEFAULT 'running',   -- running | done | error
+  model TEXT,
+  params TEXT,                              -- JSON request params
+  before TEXT,                              -- priority-date cut-off used
+  queries TEXT,                             -- JSON [{round,q,aim,hits,new,error?}]
+  picks TEXT,                               -- JSON [{number,relevance,why,found_by,doc_id?}]
+  rejected TEXT,                            -- JSON picks below the floor / over the cap
+  pool_size INTEGER,
+  error TEXT);
 CREATE INDEX IF NOT EXISTS idx_messages_tab ON messages(tab_id, id);
 CREATE INDEX IF NOT EXISTS idx_documents_tab ON documents(tab_id, id);
 CREATE INDEX IF NOT EXISTS idx_kg_node_parent ON kg_node(parent_id);
@@ -1368,3 +1385,41 @@ def record_upload(tab_id: int, path: str, name: str, kind: str) -> int:
         cur = c.execute("INSERT INTO uploads(tab_id, path, name, kind, ts) VALUES(?,?,?,?,?)",
                         (tab_id, path, name, kind, _now()))
         return cur.lastrowid
+
+
+# ---------------------------------------------------------------- 🔎 Claude search runs
+
+def claude_search_start(tab_id: int, model: str, params: dict) -> int:
+    with _conn() as c:
+        return c.execute(
+            "INSERT INTO claude_search(tab_id, started_at, model, params) VALUES(?,?,?,?)",
+            (tab_id, _now(), model, json.dumps(params))).lastrowid
+
+
+def claude_search_finish(run_id: int, status: str, **fields) -> None:
+    cols = {"status": status, "finished_at": _now()}
+    for k, v in fields.items():
+        cols[k] = json.dumps(v) if isinstance(v, (list, dict)) else v
+    sets = ", ".join(f"{k}=?" for k in cols)
+    with _conn() as c:
+        c.execute(f"UPDATE claude_search SET {sets} WHERE id=?", (*cols.values(), run_id))
+
+
+def claude_search_runs(tab_id: int, limit: int = 10) -> list[dict]:
+    with _conn() as c:
+        rows = c.execute("SELECT * FROM claude_search WHERE tab_id=? ORDER BY id DESC LIMIT ?",
+                         (tab_id, limit)).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        for k in ("params", "queries", "picks", "rejected"):
+            d[k] = json.loads(d[k]) if d.get(k) else None
+        out.append(d)
+    return out
+
+
+def claude_search_mark_interrupted() -> None:
+    """Runs left 'running' by a container restart died with the process."""
+    with _conn() as c:
+        c.execute("UPDATE claude_search SET status='error', error='interrupted by a restart', "
+                  "finished_at=? WHERE status='running'", (_now(),))

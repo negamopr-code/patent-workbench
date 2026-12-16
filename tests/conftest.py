@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import patentbench.db as db
-from patentbench import claude_bridge, fetcher, nlm_bridge
+from patentbench import claude_bridge, fetcher, nlm_bridge, prior_search
 from patentbench.web import api
 
 
@@ -58,6 +58,12 @@ def client(tmp_path, monkeypatch):
                         lambda nb, **k: {"ok": True})
     # auto-create-notebook is exercised by its own tests with stubs; keep it off by
     # default so the other tests stay notebook-less unless they opt in.
+    # 🔎 Claude prior-art search: Google Patents search/scrape + its claude calls
+    monkeypatch.setattr(prior_search, "search_google_patents",
+                        lambda q, before=None, num=30: [])
+    monkeypatch.setattr(prior_search, "benchmark_meta", lambda number: {})
+    monkeypatch.setattr(prior_search, "_ask",
+                        lambda prompt, model, tools=None, timeout=0: {"queries": [], "picks": []})
     monkeypatch.setattr(api, "AUTO_CREATE_NOTEBOOK", False)
     # Figures default ON in prod, but captioning shells to vision + network — keep it
     # off for the generic tests; the figure test opts in with stubs.

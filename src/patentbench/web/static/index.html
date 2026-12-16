@@ -92,6 +92,23 @@
       placeholder="Paste patent numbers, Google Patents / Espacenet links, or any text containing them…"></textarea>
     <button id="in-add" class="btn primary">Add candidates</button>
 
+    <!-- 🔎 the lane PARALLEL to the user's own list: Claude finds the candidates itself -->
+    <details id="cs-box" class="cs-box">
+      <summary title="Claude reads the benchmark, searches Google Patents itself (its own queries + the benchmark's citations + optional web search), screens the hits and adds the best as candidates — no numbers needed from you. Uses the 💬 chat model.">🔎 <b>Claude finds prior art</b> — no proposal needed</summary>
+      <div class="cs-opts">
+        <label title="Maximum candidates added per run">max <input id="cs-max" type="number" min="1" max="100" value="25"></label>
+        <label title="Snippet-screen relevance floor (0-10): picks below are listed but not added">≥ <input id="cs-min" type="number" min="0" max="10" step="0.5" value="5">/10</label>
+        <label title="Only documents with an EARLIER priority date. Empty = the benchmark's own priority date (if it is a patent number), else no cut-off.">before <input id="cs-before" type="date"></label>
+        <label title="Seed the pool with the benchmark's cited / citing documents (Google Patents)"><input type="checkbox" id="cs-cit" checked> citations</label>
+        <label title="Extra lane: Claude with web search, for vocabularies/fields the patent queries miss"><input type="checkbox" id="cs-web" checked> web search</label>
+        <label title="Only list what Claude would add — add nothing"><input type="checkbox" id="cs-dry"> dry run</label>
+      </div>
+      <button id="cs-start" class="btn primary small">🔎 Search now</button>
+      <span class="muted">model = the 💬 chat model</span>
+      <div id="cs-status" class="muted"></div>
+      <div id="cs-result" class="cs-result"></div>
+    </details>
+
     <div id="dropzone" class="dropzone slim">
       <p>📷 Drop <b>one or many photos of a document list</b>, a PDF or a .txt
         <label class="btn small">Choose files<input id="in-file" type="file" hidden multiple

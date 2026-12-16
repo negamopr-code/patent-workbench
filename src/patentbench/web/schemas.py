@@ -455,3 +455,15 @@ class KgRebuildRequest(BaseModel):
     tab_id: int | None = None                  # None = every tab
     model: str | None = None
     clear: bool = False                        # wipe the graph first
+
+
+class ClaudeSearchRequest(BaseModel):
+    """🔎 Claude prior-art search: Claude finds candidates itself (no user proposal)."""
+    model: str | None = None            # None → CHAT default
+    max_add: int = 25                   # cap on candidates added per run
+    min_relevance: float = 5            # triage floor (0-10) for a pick to be added
+    before: str | None = None           # 'YYYY-MM-DD' priority cut-off; None → benchmark's
+    n_queries: int = 10
+    use_web: bool = True                # extra Claude WebSearch lane
+    use_citations: bool = True          # seed with the benchmark's citations
+    dry_run: bool = False               # only list the picks, add nothing

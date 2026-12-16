@@ -26,8 +26,14 @@ CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
 # Strength order (lower index = stronger) — drives the model-aware ▶️ Continue: a doc
 # read by a weaker model counts as "still to read" at a stronger selection. Opus 5 sits
 # between Fable 5 and Opus 4.8 (its drop-in successor at the same price tier).
-MODELS = ["claude-fable-5", "claude-opus-5", "claude-opus-4-8",
-          "claude-sonnet-4-6", "claude-haiku-4-5"]
+# 2026-12-16: the 5.x generation (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5) added,
+# each just above its predecessor; the older ids STAY — stored reads are tagged with
+# them (score_model), and dropping one would rank those reads as "unknown = weakest"
+# and re-queue them all. Defaults below deliberately NOT moved: a new default reading
+# model would make ▶️ Continue treat every existing sonnet-4-6 read as stale.
+MODELS = ["claude-fable-5-2", "claude-fable-5", "claude-opus-5-5", "claude-opus-5",
+          "claude-opus-4-8", "claude-sonnet-5-5", "claude-sonnet-4-6",
+          "claude-haiku-5-5", "claude-haiku-4-5"]
 # Default chat/compile model: sonnet is the cost/quality optimum for routine
 # Q&A and deep-compare reduces — pick fable-5 from the dropdown for the final,
 # decisive ranking only (it weighs hardest on the subscription session limit).
@@ -50,7 +56,7 @@ READ_MODEL = os.environ.get("PB_READ_MODEL", "claude-sonnet-4-6")
 # self-corrects and volume makes cost matter. Models too weak for digit OCR:
 TRANSCRIBE_MODEL = os.environ.get("PB_TRANSCRIBE_MODEL", READ_MODEL)
 OCR_MODEL = os.environ.get("PB_OCR_MODEL", "claude-fable-5")
-WEAK_OCR_MODELS = {"claude-haiku-4-5"}
+WEAK_OCR_MODELS = {"claude-haiku-4-5", "claude-haiku-5-5"}
 CHAT_TIMEOUT = float(os.environ.get("CLAUDE_CHAT_TIMEOUT", "240"))
 SKILLS_DIR = os.environ.get("CLAUDE_SKILLS_DIR", os.path.expanduser("~/.claude/skills"))
 

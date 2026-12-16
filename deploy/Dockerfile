@@ -8,7 +8,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # pinned 2026-08-29: serve.sh removes the running container BEFORE the new one
 # starts, so an unpinned bump here has no fallback. Bump deliberately, not by rebuild.
-RUN npm install -g @anthropic-ai/claude-code@2.1.175
+# 2026-12-16 bump 2.1.175 → 2.1.348: Fable 5.2 / Opus 5.5 are refused by CLIs older
+# than 2.1.290 ("does not support this model").
+RUN npm install -g @anthropic-ai/claude-code@2.1.348
 
 RUN python -m venv /opt/nlmvenv && \
     /opt/nlmvenv/bin/pip install --no-cache-dir notebooklm-mcp-cli==0.7.2

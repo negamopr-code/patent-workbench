@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import (citations, claude_bridge, db, extract, fetcher, figures, kgraph,
-                lessons, nlm_bridge, patents)
+                lessons, nlm_bridge, patents, prior_search)
 from . import schemas
 
 UPLOADS = os.environ.get("PB_UPLOADS", "/data/uploads")
@@ -5605,6 +5605,123 @@ def cross_tab_scan_status(tab_id: int):
     _tab_or_404(tab_id)
     return _XSCAN_STATE.get(tab_id) or {"running": False, "total": 0, "done": 0,
                                         "imported": [], "errors": 0}
+
+
+# ---------------------------------------------------------------- 🔎 Claude prior-art search
+# The lane PARALLEL to user-proposed candidates: Claude finds prior art itself
+# (benchmark citations + its own Google Patents queries + optional web search,
+# snippet triage, one refinement round) and the picks enter the tab as ordinary
+# candidates tagged source='claude-search'. Provenance per run in table claude_search.
+_CSEARCH_STATE: dict[int, dict] = {}
+
+
+def _claude_search_add(tab_id: int, picks: list[dict]) -> list[dict]:
+    """Insert picks as source='claude-search' candidates. Numbers already fetched in
+    another tab are copied (token-free, the reuse modal's default answer — nobody is
+    there to ask), the rest go through the normal fetch pipeline (which also mirrors
+    them into the tab's notebook exactly like a manual add). Returns the picks with
+    doc_id set (None = was already in the tab)."""
+    nums = [p["number"] for p in picks]
+    res = db.add_documents(tab_id, nums, source="claude-search")
+    ids_by_num = {}
+    for doc_id in res["inserted"]:
+        d = db.get_document(doc_id)
+        if d:
+            ids_by_num[d["number"]] = doc_id
+    to_fetch, reused = [], []
+    for num, doc_id in ids_by_num.items():
+        src = db.find_reusable_by_number(num, exclude_tab_id=tab_id)
+        if src:
+            db.copy_into_document(doc_id, src)
+            reused.append(doc_id)
+        else:
+            to_fetch.append(doc_id)
+    if to_fetch:
+        threading.Thread(target=_process_documents, args=(to_fetch,), daemon=True).start()
+    if reused:
+        threading.Thread(target=_auto_export_docs, args=(tab_id, reused), daemon=True).start()
+    return [{**p, "doc_id": ids_by_num.get(p["number"])} for p in picks]
+
+
+def _run_claude_search(tab_id: int, run_id: int, model: str,
+                       body: schemas.ClaudeSearchRequest) -> None:
+    st = _CSEARCH_STATE[tab_id]
+    try:
+        out = prior_search.run(tab_id, model, max_add=body.max_add,
+                               min_relevance=body.min_relevance, before=body.before,
+                               n_queries=body.n_queries, use_web=body.use_web,
+                               use_citations=body.use_citations, state=st)
+        picks = out["picks"]
+        if picks and not body.dry_run:
+            picks = _claude_search_add(tab_id, picks)
+        added = [p for p in picks if p.get("doc_id")]
+        db.claude_search_finish(run_id, "done", before=out["before"], queries=out["queries"],
+                                picks=picks, rejected=out["rejected"],
+                                pool_size=out["pool_size"])
+        lines = "\n".join(f"• {p['number']} — {p['relevance']:g}/10 — {p['why']}"
+                          for p in picks[:15])
+        more = len(picks) - 15
+        verb = "would add" if body.dry_run else f"added {len(added)} new candidate(s)"
+        db.append_message(tab_id, "s",
+            f"🔎 Claude prior-art search ({model}): {len(out['queries'])} searches, "
+            f"pool {out['pool_size']} hits"
+            + (f", priority before {out['before']}" if out.get("before") else "")
+            + f" → {verb} (relevance ≥{body.min_relevance:g}, snippet screen — the "
+            f"🏆 full-text read decides):\n{lines}" + (f"\n… +{more} more" if more > 0 else ""))
+        st.update(result={"picks": picks, "added": len(added), "pool": out["pool_size"]})
+    except Exception as e:
+        db.claude_search_finish(run_id, "error", error=str(e)[:500])
+        st["error"] = str(e)[:500]
+        st.setdefault("log", []).append(f"ERROR {e}")
+    finally:
+        st["running"] = False
+
+
+@app.post("/api/tabs/{tab_id}/claude-search")
+def claude_search_ep(tab_id: int, body: schemas.ClaudeSearchRequest):
+    """🔎 Start Claude's own prior-art search for this tab. Returns immediately; poll
+    GET /claude-search/status until running=false."""
+    _tab_or_404(tab_id)
+    st = _CSEARCH_STATE.get(tab_id)
+    if st and st.get("running"):
+        raise HTTPException(409, "a Claude search is already running for this tab")
+    bm = db.get_benchmark(tab_id)
+    if not bm or bm.get("status") != "ready":
+        raise HTTPException(400, "benchmark is not ready — set it first")
+    if body.before and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", body.before):
+        raise HTTPException(400, "before must be YYYY-MM-DD")
+    body.max_add = max(1, min(body.max_add, 100))
+    body.n_queries = max(3, min(body.n_queries, 20))
+    model = body.model if body.model in claude_bridge.MODELS else claude_bridge.CHAT_MODEL
+    run_id = db.claude_search_start(tab_id, model, body.model_dump())
+    _CSEARCH_STATE[tab_id] = {"running": True, "run_id": run_id, "model": model,
+                              "step": "starting", "log": [], "pool": 0}
+    threading.Thread(target=_run_claude_search, args=(tab_id, run_id, model, body),
+                     daemon=True).start()
+    return _CSEARCH_STATE[tab_id]
+
+
+@app.get("/api/tabs/{tab_id}/claude-search/status")
+def claude_search_status(tab_id: int):
+    _tab_or_404(tab_id)
+    live = _CSEARCH_STATE.get(tab_id) or {"running": False}
+    runs = db.claude_search_runs(tab_id, limit=5)
+    for r in runs:     # 'running' in the DB but not in this process = killed by a restart
+        if r["status"] == "running" and not (live.get("running") and live.get("run_id") == r["id"]):
+            r["status"], r["error"] = "error", "interrupted (container restart)"
+    return {**live, "runs": runs}
+
+
+@app.post("/api/tabs/{tab_id}/claude-search/add")
+def claude_search_add_ep(tab_id: int, body: schemas.DocumentsAdd):
+    """Add chosen numbers from a run's picks/rejects (dry run or below-floor hits)."""
+    _tab_or_404(tab_id)
+    nums = [patents.canonicalize(n) for n in (body.numbers or [])]
+    nums = [n for n in dict.fromkeys(nums) if patents.is_plausible(n)]
+    if not nums:
+        raise HTTPException(400, "no numbers")
+    picks = _claude_search_add(tab_id, [{"number": n} for n in nums])
+    return {"added": [p for p in picks if p.get("doc_id")]}
 
 
 @app.post("/api/tabs/{tab_id}/digest-rescore")

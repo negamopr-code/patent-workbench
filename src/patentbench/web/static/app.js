@@ -256,7 +256,92 @@ async function selectTab(id) {
   attachPipeline();               // re-attach / offer ▶️ Resume if a pipeline job is in flight
   attachScreen();                 // same for a 🔬 NLM mega-screen rotation
   rehydrateCombi(id);             // restore the 🔎 investigation panel from stored coverage
+  csAttach(id);                   // 🔎 Claude prior-art search: last run / live progress
 }
+
+/* ---------- 🔎 Claude prior-art search (lane parallel to user-proposed candidates) ---------- */
+let csWhy = {};          // number → why (from the tab's recent runs) for the row chip tooltip
+let csTimer = null;
+const csEsc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function csRender(s) {
+  const st = $('cs-status'), out = $('cs-result');
+  const runs = s.runs || [];
+  csWhy = {};
+  for (const r of [...runs].reverse())
+    for (const p of r.picks || []) csWhy[p.number] = `${p.relevance}/10 — ${p.why}`;
+  if (s.running) {
+    st.textContent = `🔎 ${s.step || 'working'}… (pool ${s.pool || 0} hits)`;
+    out.innerHTML = `<div class="cs-log">${csEsc((s.log || []).slice(-8).join('\n'))}</div>`;
+    $('cs-start').disabled = true;
+    return;
+  }
+  $('cs-start').disabled = false;
+  const r = runs[0];
+  if (!r) { st.textContent = 'No Claude search has run on this tab yet.'; out.innerHTML = ''; return; }
+  const when = new Date((r.started_at || 0) * 1000).toLocaleString();
+  if (r.status === 'error') {
+    st.textContent = `⚠ last run (${when}) failed: ${r.error || '?'}`; out.innerHTML = ''; return;
+  }
+  const picks = r.picks || [], rej = r.rejected || [];
+  const dry = (r.params || {}).dry_run;
+  const added = picks.filter(p => p.doc_id).length;
+  st.textContent = `Last run ${when} · ${r.model} · ${(r.queries || []).length} searches · pool ${r.pool_size}`
+    + (r.before ? ` · priority < ${r.before}` : '')
+    + (dry ? ` · DRY RUN: ${picks.length} pick(s)` : ` · ${added} added (${picks.length - added} already here)`);
+  const row = (p, addable) => `<tr><td class="rel">${p.relevance}/10</td>`
+    + `<td><a href="https://patents.google.com/patent/${encodeURIComponent(p.number)}/en" target="_blank">${csEsc(p.number)}</a>`
+    + (p.priority_date ? ` <span class="muted">${csEsc(p.priority_date)}</span>` : '')
+    + `<br><span class="muted">${csEsc(p.title)}</span></td><td>${csEsc(p.why)}`
+    + `<br><span class="muted">found by: ${csEsc((p.found_by || []).join(' ‖ '))}</span></td>`
+    + `<td>${addable ? `<input type="checkbox" class="cs-pick" value="${csEsc(p.number)}">` : (p.doc_id ? '✓' : '')}</td></tr>`;
+  const addable = dry ? picks : rej;
+  let html = '';
+  if (picks.length) html += `<b>${dry ? 'Would add' : 'Picks'}</b><table>${picks.map(p => row(p, dry)).join('')}</table>`;
+  if (rej.length) html += `<details><summary>${rej.length} below the floor / over the cap</summary><table>${rej.map(p => row(p, true)).join('')}</table></details>`;
+  if (addable.length) html += `<button id="cs-add" class="btn small">➕ Add checked</button>`;
+  html += `<details><summary>searches run</summary><table>${(r.queries || []).map(q =>
+    `<tr><td>R${q.round}</td><td><code>${csEsc(q.q)}</code><br><span class="muted">${csEsc(q.aim)}</span></td>`
+    + `<td>${q.error ? '⚠ ' + csEsc(q.error) : `${q.hits} hits, ${q.new} new`}</td></tr>`).join('')}</table></details>`;
+  out.innerHTML = html;
+  const btn = $('cs-add');
+  if (btn) btn.onclick = async () => {
+    const nums = [...out.querySelectorAll('.cs-pick:checked')].map(c => c.value);
+    if (!nums.length) return;
+    const res = await api(`/api/tabs/${activeTab}/claude-search/add`,
+                          { method: 'POST', body: JSON.stringify({ numbers: nums }) });
+    if (res.error) { alert(res.error); return; }
+    st.textContent += ` · +${(res.added || []).length} added by hand`;
+    refreshDocs();
+  };
+}
+
+async function csAttach(id) {
+  clearTimeout(csTimer);
+  const s = await api(`/api/tabs/${id}/claude-search/status`);
+  if (activeTab !== id || s.error) return;
+  const wasRunning = csAttach.running;
+  csAttach.running = !!s.running;
+  csRender(s);
+  if (s.running) csTimer = setTimeout(() => csAttach(id), 3000);
+  else if (wasRunning) { refreshDocs(); reloadChat(); }
+}
+
+$('cs-start').onclick = async () => {
+  if (!activeTab) return;
+  const body = {
+    model: $('model').value,
+    max_add: +$('cs-max').value || 25,
+    min_relevance: +$('cs-min').value,
+    before: $('cs-before').value || null,
+    use_citations: $('cs-cit').checked,
+    use_web: $('cs-web').checked,
+    dry_run: $('cs-dry').checked,
+  };
+  const r = await api(`/api/tabs/${activeTab}/claude-search`, { method: 'POST', body: JSON.stringify(body) });
+  if (r.error || r.detail) { $('cs-status').textContent = '⚠ ' + (r.error || r.detail); return; }
+  csAttach(activeTab);
+};
 
 // The 🔎 panel is otherwise pure client state (a scan's response held in memory), so a page
 // reload empties it even though every verdict is safe in the DB. Re-derive the last findings
@@ -2095,6 +2180,15 @@ function renderDocs(allDocs) {
       // ↪ cross-tab provenance: this candidate was pulled in by 🏆 Best match from
       // another tab because it covers ≥1 of THIS tab's benchmark features — the
       // tooltip names exactly which ones (digest pre-check; deep read refines).
+      if (d.source === 'claude-search') {
+        const cs = document.createElement('span');
+        cs.className = 'chip csearch';
+        cs.textContent = '🔎 Claude';
+        const why = csWhy[d.number];
+        cs.title = 'Found by 🔎 Claude prior-art search (not proposed by you)'
+          + (why ? ` — ${why}` : '') + '. Snippet screen only; the deep read assesses it in full.';
+        row1.appendChild(cs);
+      }
       if (d.source === 'cross-tab') {
         const xt = document.createElement('span');
         xt.className = 'chip xtab';
