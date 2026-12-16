@@ -4,6 +4,13 @@ stubbed HERE the moment it exists, or pytest spawns the real `claude`/`nlm` bina
 (bit us live: a test run burned real quota). Verify with
 CLAUDE_BIN=/nonexistent NLM_BIN=/nonexistent pytest."""
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_live_uspto(monkeypatch):
+    """fetcher.fetch_document reads US numbers from ppubs.uspto.gov first — never
+    from a test run (tests that exercise it stub uspto.fetch_us explicitly)."""
+    monkeypatch.setenv("PB_USPTO", "0")
 from fastapi.testclient import TestClient
 
 import patentbench.db as db

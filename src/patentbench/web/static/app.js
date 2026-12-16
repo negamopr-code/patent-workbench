@@ -340,9 +340,16 @@ function csHeatmap(r, picks) {
       return `<td class="hm-${k || 'n'}" title="${csEsc(c.id + ': ' + tip)}"></td>`;
     }).join('') + '</tr>';
   }).join('');
+  // a MUST feature is PROVEN only by a green cell (a quote from a title/abstract); amber =
+  // Claude thinks it's there but no text says so. Name both kinds of gap separately.
   const gaps = (f.M || []).filter(c => !picks.some(p => (p.m_yes || []).includes(c.id)));
-  return `<details open><summary>🗺 Feature heatmap (green = shown, with quote · amber = plausible)`
-    + (gaps.length ? ` — <b>no hit shows ${gaps.map(g => g.id).join(', ')} yet</b>` : '') + `</summary>`
+  const onlyAmber = gaps.filter(c => picks.some(p => (p.m_partial || []).includes(c.id)));
+  const unseen = gaps.filter(c => !onlyAmber.includes(c));
+  const ids = l => l.map(g => g.id).join(', ');
+  const gapTxt = [onlyAmber.length && `${ids(onlyAmber)} only amber (no abstract quotes them)`,
+                  unseen.length && `${ids(unseen)} in no hit at all`].filter(Boolean).join(' · ');
+  return `<details open><summary>🗺 Feature heatmap (green = a quote from the abstract proves it · amber = Claude thinks it is there, no quote)`
+    + (gapTxt ? ` — <b>${gapTxt}</b>` : '') + `</summary>`
     + `<div class="hm-wrap"><table class="hm"><tr><th></th>${head}</tr>${body}</table></div></details>`
     + (((r.meta || {}).concepts || []).length
       ? `<details><summary>concept sets Claude searched with</summary>${(r.meta.concepts).map(c =>

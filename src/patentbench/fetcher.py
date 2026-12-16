@@ -212,7 +212,19 @@ def _publication_variants(number: str) -> list[str]:
 
 def fetch_document(number: str) -> dict:
     """Scrape one patent, preferring the granted publication. Returns
-    {title, abstract, claims, description} | {error}."""
+    {title, abstract, claims, description} | {error}.
+
+    US numbers are read from the USPTO first (uspto.py, ppubs.uspto.gov — no Google,
+    so a Google bot-block no longer stops US candidates); Google Patents is the
+    fallback when the USPTO has no text for it."""
+    us_err = None
+    if os.environ.get("PB_USPTO", "1") != "0":
+        from . import uspto
+        if uspto.is_us(number):
+            res = uspto.fetch_us(number)
+            if "error" not in res:
+                return res
+            us_err = res["error"]
     last_err = {"error": "no publication yielded content"}
     for variant in _publication_variants(number):
         res = _fetch_publication(variant)
@@ -221,7 +233,10 @@ def fetch_document(number: str) -> dict:
         last_err = res
         if res.get("status") != 404:        # 403/timeout/parse — stop, don't hammer Google
             break
-    return {k: v for k, v in last_err.items() if k != "status"}
+    out = {k: v for k, v in last_err.items() if k != "status"}
+    if us_err:
+        out["error"] = f"USPTO: {us_err}; Google: {out['error']}"
+    return out
 
 
 def _fetch_publication(number: str) -> dict:
