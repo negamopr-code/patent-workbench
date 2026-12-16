@@ -227,7 +227,11 @@ TRIAGE_PROMPT = (
     "never counts against a hit), so mark honestly per feature. EVIDENCE: for every "
     "Y give in \"q\" a VERBATIM quote (a few words, copied exactly) from that hit's "
     "title or snippet that shows the feature — a Y without a quote found verbatim "
-    "there is downgraded to P by the app. Also give a holistic "
+    "there is downgraded to P by the app. BASIS: for every P and every ADDITIONAL "
+    "feature you list, give in \"b\" ONE short sentence (<=25 words) saying what makes "
+    "you conclude it is there — cite the snippet/title words it rests on in quotes "
+    "(e.g. 'implied by \"cuts power when the cell overheats\"'), or say 'inherent: "
+    "<why every such device has it>' when nothing in the text points to it. Also give a holistic "
     "relevance 0-10 (10 = looks like it discloses the whole M combination; 6 = M-core "
     "likely present; 3 = same field only). Judge from the snippet only — this is a "
     "recall screen, a full-text read follows for the picks, so prefer P over omitting "
@@ -235,6 +239,7 @@ TRIAGE_PROMPT = (
     "{cutoff}Return the best {n} at most (skip anything below relevance 3). {refine}"
     "Reply with ONLY JSON: {{\"picks\":[{{\"number\":\"<exactly as in POOL>\","
     "\"m\":{{\"M1\":\"Y\",\"M2\":\"P\"}},\"q\":{{\"M1\":\"<verbatim words>\"}},"
+    "\"b\":{{\"M2\":\"<what makes you conclude it, <=25 words>\",\"A3\":\"<…>\"}},"
     "\"a\":[\"A3\"],"
     "\"relevance\":<0-10>,\"why\":\"<the shared feature(s), <=25 words>\"}}]"
     "{refine_schema}}}"
@@ -301,6 +306,8 @@ def verify_quotes(pk: dict, hit: dict) -> dict:
     marks = dict(pk.get("m")) if isinstance(pk.get("m"), dict) else {}
     quotes = pk.get("q") if isinstance(pk.get("q"), dict) else {}
     hay = _norm(f"{hit.get('title') or ''} {hit.get('snippet') or ''}")
+    basis = {str(k).strip().upper(): str(v)[:300]
+             for k, v in (pk.get("b") if isinstance(pk.get("b"), dict) else {}).items() if v}
     ok = {}
     for fid, v in list(marks.items()):
         if not str(v).upper().startswith("Y"):
@@ -310,7 +317,11 @@ def verify_quotes(pk: dict, hit: dict) -> dict:
             ok[fid] = str(quotes[fid])[:200]
         else:
             marks[fid] = "P"
-    return {**pk, "m": marks, "quotes": ok}
+            # a downgraded Y keeps Claude's claimed evidence as its amber basis
+            claimed = str(quotes.get(fid) or "").strip()
+            basis.setdefault(fid, (f'Claude cited "{claimed[:160]}" — not found verbatim in the abstract'
+                                   if claimed else "Claude marked it shown but gave no quote"))
+    return {**pk, "m": marks, "quotes": ok, "basis": basis}
 
 
 def score_pick(pk: dict, feats: dict) -> dict:
@@ -339,7 +350,9 @@ def score_pick(pk: dict, feats: dict) -> dict:
     else:
         score = rel
     return {"relevance": score, "claude_relevance": rel, "m_yes": m_y, "m_partial": m_p,
-            "a_hit": a_hit, "quotes": pk.get("quotes") or {}, "m_total": len(feats["M"]), "a_total": len(feats["A"])}
+            "a_hit": a_hit, "quotes": pk.get("quotes") or {},
+            "basis": {k: v for k, v in (pk.get("basis") or {}).items() if k in set(m_p) | set(a_hit)},
+            "m_total": len(feats["M"]), "a_total": len(feats["A"])}
 
 
 def _json_from(answer: str) -> dict:

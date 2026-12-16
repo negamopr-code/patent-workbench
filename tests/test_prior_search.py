@@ -198,3 +198,18 @@ def test_default_search_never_queries_google(client, monkeypatch):
     assert run["status"] == "done", run
     assert all(q.get("via") == "claude-websearch" for q in run["queries"]), run["queries"]
     assert all("WebFetch" not in (t or []) for t in tools_seen)     # WebFetch = our IP
+
+
+def test_amber_marks_carry_a_reason():
+    feats = {"M": [{"id": "M1", "weight": 1}, {"id": "M2", "weight": 1}, {"id": "M3", "weight": 1}],
+             "A": [{"id": "A1", "weight": 1}], "W": []}
+    hit = {"title": "Battery pack", "snippet": "cuts power when the cell overheats"}
+    pk = {"m": {"M1": "Y", "M2": "P", "M3": "Y"}, "q": {"M1": "cuts power", "M3": "thermal model"},
+          "b": {"m2": 'implied by "cell overheats"', "A1": "inherent: every pack has a housing"},
+          "a": ["A1"], "relevance": 6}
+    sc = prior_search.score_pick(prior_search.verify_quotes(pk, hit), feats)
+    assert sc["m_yes"] == ["M1"] and sc["m_partial"] == ["M2", "M3"]
+    assert sc["basis"]["M2"] == 'implied by "cell overheats"'
+    assert "thermal model" in sc["basis"]["M3"] and "not found verbatim" in sc["basis"]["M3"]
+    assert sc["basis"]["A1"].startswith("inherent")
+    assert "M1" not in sc["basis"]                 # green cells use their quote, not a basis

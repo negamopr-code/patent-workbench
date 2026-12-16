@@ -569,3 +569,7 @@ textarea, select, input[type="text"] {
 .hm td.hm-num { width: auto; font-size: 10px; padding: 0 4px; white-space: nowrap; border: none; }
 .hm td.hm-y { background: #2e9e5b; }
 .hm td.hm-p { background: #c9952e; opacity: .7; }
+.cs-amber { margin: 4px 0 6px; }
+.cs-amber ul { margin: 2px 0 0 18px; padding: 0; }
+.cs-amber li { margin: 1px 0; }
+.hm-tag { display: inline-block; min-width: 2.6em; padding: 0 4px; border-radius: 3px; background: #c9952e33; font-weight: 600; }

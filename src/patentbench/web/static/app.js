@@ -326,6 +326,23 @@ function csRender(s) {
 
 // PatGrid-style overview: picks × benchmark features, Y (quote-verified) / P (plausible).
 // Shows at a glance which MUST features no hit covers yet = where the search has a gap.
+// Feature mapping for the AMBER cells: per pick, per feature Claude only *thinks* is
+// there, the one-sentence reason (which abstract words it rests on, or "inherent: …").
+function csAmberReasons(picks, cols) {
+  const name = Object.fromEntries(cols.map(c => [c.id, c.name]));
+  const rows = picks.map(p => {
+    const amber = [...(p.m_partial || []), ...(p.a_hit || [])];
+    if (!amber.length) return '';
+    const b = p.basis || {};
+    return `<div class="cs-amber"><b>${csEsc(p.number)}</b><ul>` + amber.map(id =>
+      `<li><span class="hm-tag" title="${csEsc(name[id] || '')}">${csEsc(id)}</span> `
+      + (b[id] ? csEsc(b[id]) : '<span class="muted">no reason recorded (run made before reasons were asked for)</span>')
+      + '</li>').join('') + `</ul></div>`;
+  }).join('');
+  return rows ? `<details><summary>🟧 Why amber — what makes Claude think each feature is there</summary>${rows}`
+    + `<div class="muted">Based on title + abstract only. The full-text read of a candidate checks these against its paragraphs.</div></details>` : '';
+}
+
 function csHeatmap(r, picks) {
   const f = (r.meta || {}).features;
   if (!f || !picks.length || !(f.M || []).length) return '';
@@ -333,10 +350,12 @@ function csHeatmap(r, picks) {
   const head = cols.map(c => `<th class="${c.id[0] === 'M' ? 'hm-m' : 'hm-a'}" title="${csEsc(c.name)} (w${c.weight})">${c.id}</th>`).join('');
   const body = picks.map(p => {
     const y = new Set(p.m_yes || []), pp = new Set(p.m_partial || []), a = new Set(p.a_hit || []);
-    const q = p.quotes || {};
+    const q = p.quotes || {}, b = p.basis || {};
     return `<tr><td class="hm-num">${csEsc(p.number)}</td>` + cols.map(c => {
       const k = y.has(c.id) ? 'y' : pp.has(c.id) || a.has(c.id) ? 'p' : '';
-      const tip = k === 'y' ? `“${q[c.id] || ''}”` : k === 'p' ? 'plausibly present (snippet silent / implied)' : 'not seen';
+      const tip = k === 'y' ? `“${q[c.id] || ''}”`
+        : k === 'p' ? (b[c.id] || 'plausibly present — no reason recorded (run made before reasons were asked for)')
+        : 'not seen';
       return `<td class="hm-${k || 'n'}" title="${csEsc(c.id + ': ' + tip)}"></td>`;
     }).join('') + '</tr>';
   }).join('');
@@ -350,7 +369,8 @@ function csHeatmap(r, picks) {
                   unseen.length && `${ids(unseen)} in no hit at all`].filter(Boolean).join(' · ');
   return `<details open><summary>🗺 Feature heatmap (green = a quote from the abstract proves it · amber = Claude thinks it is there, no quote)`
     + (gapTxt ? ` — <b>${gapTxt}</b>` : '') + `</summary>`
-    + `<div class="hm-wrap"><table class="hm"><tr><th></th>${head}</tr>${body}</table></div></details>`
+    + `<div class="hm-wrap"><table class="hm"><tr><th></th>${head}</tr>${body}</table></div>`
+    + csAmberReasons(picks, cols) + `</details>`
     + (((r.meta || {}).concepts || []).length
       ? `<details><summary>concept sets Claude searched with</summary>${(r.meta.concepts).map(c =>
           `<div><b>${csEsc(c.feature)}</b>: ${csEsc((c.terms || []).join(' · '))}</div>`).join('')}</details>` : '');
