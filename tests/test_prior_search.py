@@ -109,9 +109,11 @@ def test_score_follows_must_additional_split():
 
 
 def test_features_split_and_prompt():
-    bm = {"features_json": '[{"name":"core","weight":5,"kind":"M"},{"name":"extra","weight":2,"kind":"A"},'
-                           '{"name":"untyped","weight":1}]'}
-    f = prior_search._features(bm)
+    import json as _j
+    raw = [{"name": "core", "weight": 5, "kind": "M"}, {"name": "extra", "weight": 2, "kind": "A"},
+           {"name": "untyped", "weight": 1}]
+    assert prior_search._features({"features_json": _j.dumps(raw)}) == prior_search._features({"features": raw})
+    f = prior_search._features({"features": raw})        # the shape db.get_benchmark() returns
     assert [x["id"] for x in f["M"]] == ["M1", "M2"] and [x["id"] for x in f["A"]] == ["A1"]
     t = prior_search._features_text(f)
     assert "MUST features" in t and "M1 [w5] core" in t and "A1 [w2] extra" in t
@@ -150,3 +152,18 @@ def test_quote_verification_downgrades_unquoted_yes():
     pk = {"m": {"M1": "Y", "M2": "Y"}, "q": {"M1": "Overcurrent counter is incremented", "M2": "made-up words"}}
     v = prior_search.verify_quotes(pk, hit)
     assert v["m"] == {"M1": "Y", "M2": "P"} and list(v["quotes"]) == ["M1"]
+
+
+def test_run_reads_benchmark_features_from_db(client, monkeypatch):
+    """Regression: get_benchmark() returns parsed 'features' (not features_json) — the
+    first live run scored with M:0 A:0 because of that."""
+    tid = client.post("/api/tabs", json={"name": "t"}).json()["id"]
+    _bm(tid)
+    db.set_benchmark_feature_list(tid, [{"name": "overcurrent switch", "weight": 5, "kind": "M"},
+                                        {"name": "cooling fan", "weight": 2, "kind": "A"}])
+    _stub_search(monkeypatch)
+    client.post(f"/api/tabs/{tid}/claude-search", json={"dry_run": True})
+    run = _wait(client, tid)["runs"][0]
+    assert run["status"] == "done", run
+    assert [f["id"] for f in run["meta"]["features"]["M"]] == ["M1"]
+    assert [f["id"] for f in run["meta"]["features"]["A"]] == ["A1"]

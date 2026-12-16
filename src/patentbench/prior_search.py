@@ -189,6 +189,12 @@ QUERIES_PROMPT = (
     "features it targets, e.g. M2+M3+A5, and why, <=14 words>\"}}]}}"
 )
 
+PRIORITY_PROMPT = (
+    "Look up patent publication {number} (e.g. on patents.google.com or Espacenet) with "
+    "WebSearch/WebFetch and give its EARLIEST PRIORITY date. Reply with ONLY JSON: "
+    "{{\"priority_date\":\"YYYY-MM-DD\"}} or {{\"priority_date\":null}} if not found."
+)
+
 FALLBACK_PROMPT = (
     "Google Patents is rate-limiting our own search, so run these patent searches for "
     "us with the WebSearch tool (e.g. prefix them with site:patents.google.com, or "
@@ -227,7 +233,7 @@ TRIAGE_PROMPT = (
     "likely present; 3 = same field only). Judge from the snippet only — this is a "
     "recall screen, a full-text read follows for the picks, so prefer P over omitting "
     "when the snippet is merely silent.\n"
-    "Return the best {n} at most (skip anything below relevance 3). {refine}"
+    "{cutoff}Return the best {n} at most (skip anything below relevance 3). {refine}"
     "Reply with ONLY JSON: {{\"picks\":[{{\"number\":\"<exactly as in POOL>\","
     "\"m\":{{\"M1\":\"Y\",\"M2\":\"P\"}},\"q\":{{\"M1\":\"<verbatim words>\"}},"
     "\"a\":[\"A3\"],"
@@ -244,10 +250,12 @@ _REFINE_SCHEMA = ",\"refine\":[{\"q\":\"<query>\",\"aim\":\"<why>\"}]"
 def _features(bm: dict) -> dict:
     """The benchmark's own M / A / W split (benchmark pane), numbered M1.., A1.., W1..
     A feature without a kind counts as MUST (the app's default)."""
-    try:
-        feats = json.loads(bm.get("features_json") or "[]") or []
-    except ValueError:
-        feats = []
+    feats = bm.get("features")                  # db.get_benchmark() parses it to here
+    if not isinstance(feats, list):
+        try:
+            feats = json.loads(bm.get("features_json") or "[]") or []
+        except ValueError:
+            feats = []
     out = {"M": [], "A": [], "W": []}
     for f in feats:
         if not (isinstance(f, dict) and f.get("name")):
@@ -411,6 +419,20 @@ def run(tab_id: int, model: str, *, max_add: int = 25, min_relevance: float = 5,
         if use_citations and cites:
             n = add_hits(cites, "citation")
             step(f"citations: {len(cites)} usable, {n} new")
+    if bm.get("number") and not before:
+        # Google blocked/silent → one small Claude WebSearch lookup, so a block never
+        # silently drops the prior-art cut-off (bit 2026-12-16: before=None run)
+        step(f"priority date of {bm['number']} via Claude web search")
+        try:
+            pd = _ask(PRIORITY_PROMPT.format(number=bm["number"]), model,
+                      tools=["WebSearch", "WebFetch"], timeout=240)
+            v = str(pd.get("priority_date") or "")
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+                before = v
+        except Exception:
+            pass
+        if not before:
+            step("⚠ priority date unknown — NO prior-art date cut-off in this run")
     st["before"] = before
 
     # R1 — Claude designs the queries, the app runs them
@@ -505,8 +527,12 @@ def run(tab_id: int, model: str, *, max_add: int = 25, min_relevance: float = 5,
         cands = sorted(cands, key=lambda h: -len(h["queries"]))[:MAX_TRIAGE_POOL]
         if not cands:
             return {"picks": [], "refine": []}
+        cutoff = (f"PRIOR-ART CUT-OFF: only documents with a priority date before {before} "
+                  "count. Skip a hit whose date is after it; for a '?' date skip it only when "
+                  "the number itself shows a later publication (e.g. US2025…, WO2025…).\n"
+                  if before else "")
         p = TRIAGE_PROMPT.format(
-            n=max(max_add * 2, 20),
+            cutoff=cutoff, n=max(max_add * 2, 20),
             refine=_REFINE_ASK.format(k=6) if want_refine else "",
             refine_schema=_REFINE_SCHEMA if want_refine else "")
         return _ask(p + "\n\n" + bm_text + "\n\nPOOL:\n" + _pool_lines(cands), model)
