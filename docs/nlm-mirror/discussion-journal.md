@@ -3913,3 +3913,50 @@ glottos-autopilot render 2.8 GB) — rerun in the foreground.
 **Open.** H02J9/06 = emergency / standby supply with automatic change-over (UPS) — matches what the
 Claude app assumed. Full-text fetch of tab 16 still stopped (Google Patents 429). JPH / JPWO / TW-M /
 MT numbers are refused by `patents.is_plausible`.
+
+## 2026-12-18 ~16:00–16:55 UTC — EPO OPS round 3 (q21–q34): 2,045 publications, 1,940 new candidates into exam_183
+
+**USER (verbatim):** "The file is 899 lines instead of 1899 you claim" — the tab's CSV served 1,851
+lines (header + 1,850) when checked; 899 lines = header + the 898 of round 1, i.e. a download from
+before round 2 (probably the browser's older same-name file). Fresh copy saved as
+`ops-results/exam_183-candidates_1850_2026-12-18.csv`.
+
+**USER (verbatim):** "now run this one" + pasted q21–q34 (vocabulary of the close hits, rack
+hardware, applicant name variants, JP/KR/DE, earlier EP/WO applications with priority date,
+competitors) → VPN was on again (Cloudflare block, exit 169.150.197.110) → "vpn is off, run it and
+add to the tab" → "and you should include in the list if they are already present in our other
+documents list".
+
+**Done.** Counted first (`--count`, new), all under 2,000, then ran all fourteen:
+q21 44 · q22 1,463 · q23 14 · q24 3 · q25 3 · q26 1 · q27 422 · q28 35 · q29 18 · q30 10 · q31 1 ·
+q32 8 · q33 10 · q34 13 = **2,045 unique**. Every query CSV now has `earliest_priority` (always
+filled) and `cpc` (empty where EPO holds only IPC, e.g. many CN utility models). Merged file
+`ops-results/round3_q21-q34_combined.csv` with four "already present" columns: `already_in_round1`
+(41), `already_in_round2` (64), `already_in_tab_exam_183` (102, with the status there),
+`already_in_other_tabs` (1: cancelled_40_387_2026). DB backed up
+(`/data/backups/workbench-20261218-pre-epo-ops-round3.db`); 1,940 new candidates inserted into tab 16
+(source `epo-ops`, title/abstract prefilled, note = queries + applicant + publication date + earliest
+priority + CPC, **no fetch started**), 102 already there (note extended "also round 3: q…"), 3
+refused by the number check (`TWI670887B`, `TWM490352U`, `JPWO2014156774A1`). Tab 16 now 3,790.
+
+**Wording changed from the paste (OPS splits hyphenated / quoted words into OR-words):** q24 three
+exact phrases `ta="self-powered"` / `"self-power"` / `"self-supply"`; q25 `ta="high-voltage"`;
+q26 `ta="power-off"` next to fail/failure/outage/loss; q30 `H01H83/00/low`; q32 `cpc=H02H`;
+q34 `pa="CONTEMPORARY AMPEREX"` added. `pn=JP` / `pn=KR` / `pn=DE` / `pn=EP or pn=WO` works on OPS
+as a country filter.
+
+**Findings.**
+- q33 (EP/WO published 2023-06-01…2024-12-31): 10 documents. Two are ALPHA ESS's own —
+  WO2024244983A1 and WO2024244982A1, earliest priority 2023-06-01 (energy storage apparatus / open
+  circuit control). Earlier priorities than 2023-06-01 among the other eight: EP4318859A1 LS ELECTRIC
+  (2021-03-29, battery protection unit), EP4354684A1 PANASONIC (2021-06-11), WO2023165004A1 CAMEL
+  GROUP (2022-03-01, circuit breaker + lithium battery), WO2023232287A1 EATON (2022-05-30),
+  WO2023232627A1 TRUMPF (2022-06-03), WO2024128058A1 GS YUASA (2022-12-13), WO2024184126A1 SIEMENS
+  MOBILITY (2023-03-03). Not read yet.
+- q27 is mostly noise: "WOTAI" is the name of many unrelated companies (Guangdong Wotai
+  Environmental, Jiangsu Wotai Non Ferrous, …); only 17 of 422 are VERTAI ENERGY CO LTD.
+- q22 (1,463) is wide: "release" / "halt" match far outside breakers (first rows: I2C bus, pouch cell).
+
+**Open.** The full-text fetch of tab 16 ran again some time after round 2 (not started in this
+session) and ended 16:25 UTC: 493 fetched, 1,357 errors — 1,351 of them "Google Patents HTTP 429"
+(rate limit). The 1,940 round-3 documents are pending, nothing fetched.
