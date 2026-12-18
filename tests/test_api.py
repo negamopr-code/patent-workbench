@@ -4934,3 +4934,16 @@ def test_combi_anchored_rank_promotes_best_combination():
     assert rank[1]["best"]["partner"] in ("ZZZ", "YYY")      # tie at 8.0 — either is valid
     assert rank[0]["combo_w"] == 10.0 and rank[1]["combo_w"] == 8.0
     assert rank[0]["solo_add_w"] == 4.0 and rank[1]["solo_add_w"] == 6.0
+
+
+def test_documents_csv_download(client):
+    import csv, io
+    tid = client.post("/api/tabs", json={"name": "exam 183"}).json()["id"]
+    client.post(f"/api/tabs/{tid}/documents", json={"numbers": ["EP2562905A1", "US7123456B2"]})
+    r = client.get(f"/api/tabs/{tid}/documents.csv")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert 'filename="exam_183-candidates.csv"' in r.headers["content-disposition"]
+    rows = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
+    assert len(rows) == 2 and rows[0]["title"].startswith("T:") and rows[0]["abstract"] == "abs"
+    assert rows[0]["link"].startswith("https://patents.google.com/patent/")
+    assert client.get("/api/tabs/99999/documents.csv").status_code == 404

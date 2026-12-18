@@ -1,8 +1,10 @@
 """Patent Workbench FastAPI app — tabs, documents, chat, NotebookLM, lessons."""
 from __future__ import annotations
 
+import csv
 import glob
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -18,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.requests import Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .. import (citations, claude_bridge, db, extract, fetcher, figures, kgraph,
@@ -1654,6 +1656,29 @@ def document_reuse(tab_id: int, doc_id: int, bg: BackgroundTasks):
     # mirror into the connected notebook like a freshly-fetched candidate would be
     bg.add_task(_auto_export_docs, tab_id, [doc_id])
     return {"ok": True, "reused_from": src.get("tab_name")}
+
+
+@app.get("/api/tabs/{tab_id}/documents.csv")
+def documents_csv(tab_id: int):
+    """⬇ Every candidate of the tab as one CSV (number, title, abstract, state, scores, note).
+    BOM + CRLF so Excel opens it directly; no full text — that stays in the tab."""
+    _tab_or_404(tab_id)
+    name, rows = db.documents_for_csv(tab_id)
+    day = lambda ts: time.strftime("%Y-%m-%d", time.gmtime(ts)) if ts else ""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["publication", "title", "abstract", "status", "source", "claude_score",
+                "nlm_score", "shortlisted", "note", "added", "fetched", "link"])
+    for r in rows:
+        w.writerow([r["number"], r["title"] or "", r["abstract"] or "", r["status"] or "",
+                    r["source"] or "", "" if r["score"] is None else r["score"],
+                    "" if r["nlm_score"] is None else r["nlm_score"],
+                    "yes" if r["shortlisted"] else "", r["import_note"] or "",
+                    day(r["added_at"]), day(r["fetched_at"]),
+                    f"https://patents.google.com/patent/{r['number']}/en"])
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or f"tab{tab_id}"
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}-candidates.csv"'})
 
 
 @app.get("/api/tabs/{tab_id}/documents")

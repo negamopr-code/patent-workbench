@@ -409,6 +409,17 @@ def imported_source_ids(tab_id: int) -> set[str]:
     return {r[0] for r in rows}
 
 
+def documents_for_csv(tab_id: int) -> tuple[str, list[dict]]:
+    """Tab name + the light columns of every candidate (no full text) for the CSV download."""
+    with _conn() as c:
+        t = c.execute("SELECT name FROM tabs WHERE id=?", (tab_id,)).fetchone()
+        rows = c.execute(
+            "SELECT number, title, abstract, status, source, score, nlm_score, shortlisted, "
+            "import_note, added_at, fetched_at FROM documents WHERE tab_id=? ORDER BY id",
+            (tab_id,)).fetchall()
+    return (t[0] if t else str(tab_id)), [dict(r) for r in rows]
+
+
 def list_documents(tab_id: int, full: bool = False) -> list[dict]:
     cols = ("*" if full else
             "id, tab_id, number, title, status, error, source, origin_tab_id, "

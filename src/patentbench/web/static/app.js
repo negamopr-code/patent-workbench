@@ -1918,6 +1918,13 @@ function renderDocs(allDocs) {
   const wrap = $('docs');
   wrap.innerHTML = '';
   $('doc-count').textContent = allDocs.length || '';
+  {                                   // 📄 the tab's candidates as a downloadable file
+    const t = tabs.find(x => x.id === activeTab);
+    const fn = ((t && t.name) || `tab${activeTab}`).replace(/[^A-Za-z0-9_.-]+/g, '_') + '-candidates.csv';
+    $('docs-csv').href = `/api/tabs/${activeTab}/documents.csv`;
+    $('docs-csv').textContent = `${fn} — ${allDocs.length} documents, download`;
+    $('docs-file').classList.toggle('hidden', !allDocs.length);
+  }
 
   // "Nutshell" summary: counts by status + a one-click filter to see ONLY the
   // not-fetched ones (pending/error) without scrolling the whole list.

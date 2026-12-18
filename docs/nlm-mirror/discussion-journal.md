@@ -3839,3 +3839,45 @@ even looked at. **Root cause of the blocks:** this machine's traffic leaves thro
 ops.epo.org / register.epo.org / data.epo.org and Google's "Sorry" page block such addresses;
 developers.epo.org answers 200. So the keys cannot work while traffic goes out through that
 address. EPO full-text source NOT built yet (cannot be tested live until the address changes).
+
+## 2026-12-18 ~13:30–14:20 UTC — EPO OPS class searches work (VPN off), 898 candidates into exam_183, candidates downloadable as CSV
+
+**USER:** pasted a Claude-app message asking for eight class-limited EPO OPS searches (six CPC
+classes + two targeted "normally closed" / "fail-safe" ones, published before 1 June 2023, one CSV
+per query with number, title, applicant, date, abstract) + "how can I do this?"
+
+**Finding / done.** The project had no OPS search. Wrote `scripts/ops_search.py` (keys from
+`secrets/epo-ops.env`, token + `published-data/search/abstract,biblio`, 100 per page, splits the date
+range above the 2,000 cap, `--check` tests the connection, names the Cloudflare block plainly).
+First check still blocked (exit address 169.150.197.109). User then ran the check with the VPN
+off: `OK: keys accepted, OPS reachable`. All eight queries ran: 96 / 167 / 238 / 33 / 40 / 1 /
+249 / 147 = **918 unique publications** (914 with abstract; 424 CN). Results in `ops-results/`
+(git-ignored), merged file `all_queries_combined.csv`. Class symbols matched exactly — H02J7/00
+gave 1 document; subgroup search not added (syntax not verified).
+
+**USER (verbatim):** "put the file resulting the search in the tab exam_183 of" /
+"http://localhost:8099/#16"
+
+**Mistake.** Asked a three-way question (screen first / add all / add without fetching); user
+picked "screen first", I added nothing — **USER (verbatim):** "i told you to put it in the tab
+http://localhost:8099/#16 exam_183". Lesson: "put it in the tab" is an instruction, not a topic
+for a menu.
+
+**Done.** DB backed up (`/data/backups/workbench-20261218-pre-epo-ops-import.db`), then 898 of the
+918 added to tab 16 as candidates, source `epo-ops`, no figures, no digest. 20 refused by
+`patents.is_plausible`: 19 old Japanese `JPH…` numbers and `ATA232787A` — **open: the number check
+does not accept JPH-era Japanese publication numbers.** `import_note` = query ids + applicant +
+publication date; title/abstract prefilled from the EPO data where not fetched yet.
+
+**USER (verbatim):** "i want them to be downloadable in csv format from the tab" → then
+"i do not see csv file in the tab" (first version was a small button next to "Add candidates").
+
+**Done.** `GET /api/tabs/{id}/documents.csv` (BOM, no full text: publication, title, abstract,
+status, source, scores, shortlisted, note, added, fetched, link) + a file line at the top of the
+Candidates pane on every tab: "📄 <tab>-candidates.csv — N documents, download". Test added;
+365 passed, 2 NotebookLM tests (`test_list_cache_is_per_profile`,
+`test_create_notebook_cap_detected_for_resource_exhausted`) fail the same way without the change.
+
+**Open.** Full-text fetch of tab 16 stopped at 102 fetched / 58 errors / 738 pending: 56 errors are
+"Google Patents HTTP 429" (rate limit from this address); the redeploy ended the running fetch and
+it was not restarted. Proposed: fetch only what the user shortlists after screening the CSV.
