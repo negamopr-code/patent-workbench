@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run the class-limited EPO OPS searches and write one CSV per query.
 
-  python3 scripts/ops_search.py            # all queries -> ops-results/q1.csv ...
+  python3 scripts/ops_search.py            # all queries -> ops-results/q1_....csv ...
+  python3 scripts/ops_search.py q9 q10     # only these queries
   python3 scripts/ops_search.py --check    # only test that OPS is reachable and the keys work
 
 Keys are read from secrets/epo-ops.env and are sent only to ops.epo.org.
@@ -26,7 +27,32 @@ QUERIES = [
     ("q6_H02J7-00",  'cpc=H02J7/00 and ta all "circuit breaker" and ta any "shunt trip release"'),
     ("q7_normally-closed", 'ta all "normally closed" and ta any "shunt trip release" and ta any "battery storage"'),
     ("q8_failsafe",  'ta any "fail-safe failsafe watchdog" and ta any "shunt trip" and cpc=H02H'),
+    # --- round 2 (2026-12-18). "/low" = the group with all its subgroups.
+    ("q9_H02J7-00-low",   'cpc=H02J7/00/low and ta any "breaker" and ta any "shunt trip tripping release"'),
+    ("q10_H02H3-24-low",  'cpc=H02H3/24/low and ta any "trip release breaker"'),
+    ("q11_H01H83-20-low", 'cpc=H01H83/20/low and ta any "relay contact switch" and ta any "fail failure loss monitoring"'),
+    ("q12_H01H47-00-low", 'cpc=H01H47/00/low and ta any "trip release" and ta any "fail failure loss"'),
+    ("q13_H02H1-06-low",  'cpc=H02H1/06/low and ta any "battery storage"'),
+    ("q14_H02J9-06-low",  'cpc=H02J9/06/low and ta any "shunt trip release"'),
+    ("q15_normally-closed-supply-loss", 'ta all "normally closed" and ta any "trip release tripping" and '
+        'ta any "converter transformer supply module" and ta any "loss fail failure outage"'),
+    # ta any "self-powered" is read as self OR powered (31,963 hits) -> exact phrase
+    ("q16_self-powered",  'ta="self-powered" and ta any "shunt trip release"'),
+    ("q17_trip-coil-supervision", 'ta all "trip coil" and ta any "supervision monitoring integrity" and ta any "pulse periodic test"'),
+    # applicant: pa any "ALPHA ESS" would match every "ALPHA ..." (13,335 hits) -> exact phrase
+    ("q18_applicant-ALPHA-ESS",  'pa="ALPHA ESS"', dt.date(2015, 1, 1), D1),
+    ("q19_applicant-NEOVOLTAIC", 'pa any "NEOVOLTAIC"', dt.date(2015, 1, 1), D1),
+    ("q20_after-priority", '(cpc=H02H7/18/low or cpc=H02J7/00/low) and ta any "shunt trip release" and ta any "breaker"',
+        dt.date(2023, 6, 1), dt.date(2024, 12, 31)),
 ]
+
+
+class TokenExpired(Exception):
+    pass
+
+
+class TooWide(Exception):
+    pass
 
 
 def keys():
@@ -36,7 +62,7 @@ def keys():
 
 
 def http(req):
-    for attempt in range(5):
+    for attempt in range(40):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.status, r.read(), r.headers
@@ -47,8 +73,10 @@ def http(req):
             if e.headers.get("cf-mitigated") or b"Just a moment" in body:
                 sys.exit("BLOCKED: Cloudflare in front of ops.epo.org refuses this internet address "
                          "(VPN / data-centre address). Switch the VPN off or exclude ops.epo.org, then rerun.")
-            if e.code in (403, 429, 503) and attempt < 4:      # OPS throttling
-                time.sleep(15 * (attempt + 1)); continue
+            if e.code == 400 and b"invalid_access_token" in body:
+                raise TokenExpired()
+            if e.code in (403, 429, 503) and attempt < 39:     # OPS throttling / "too busy to serve robots": wait it out
+                time.sleep(30); continue
             sys.exit(f"OPS error {e.code}: {body[:300]!r}")
     sys.exit("OPS: gave up after retries")
 
@@ -76,10 +104,20 @@ def pick_lang(els):
     return next((e for e in els if e.get("lang") == "en"), els[0] if els else None)
 
 
+_TOK, _TOK_AT = None, 0.0
+
+
 def page(tok, cql, start):
     url = f"{BASE}/rest-services/published-data/search/abstract,biblio?" + urllib.parse.urlencode(
         {"q": cql, "Range": f"{start}-{start + 99}"})
-    status, body, _ = http(urllib.request.Request(url, headers={**UA, "Authorization": "Bearer " + tok}))
+    global _TOK, _TOK_AT                             # OPS tokens live ~20 min: renew at 15
+    if time.time() - _TOK_AT > 900:
+        _TOK, _TOK_AT = token(), time.time()
+    try:
+        status, body, _ = http(urllib.request.Request(url, headers={**UA, "Authorization": "Bearer " + _TOK}))
+    except TokenExpired:                             # expired while waiting out a busy period
+        _TOK, _TOK_AT = token(), time.time()
+        status, body, _ = http(urllib.request.Request(url, headers={**UA, "Authorization": "Bearer " + _TOK}))
     if status == 404:
         return 0, []
     root = strip_ns(ET.fromstring(body))
@@ -102,6 +140,8 @@ def page(tok, cql, start):
 def run(tok, base, a, b, out):
     cql = f'{base} and pd within "{a:%Y%m%d} {b:%Y%m%d}"'
     total, rows = page(tok, cql, 1)
+    if total > 10000:                                # a query this wide is a mistake, and paging it gets us blocked as a robot
+        raise TooWide(total)
     if total > 2000 and a < b:                       # over the OPS cap: split the date range
         mid = a + (b - a) // 2
         run(tok, base, a, mid, out); run(tok, base, mid + dt.timedelta(days=1), b, out)
@@ -112,7 +152,7 @@ def run(tok, base, a, b, out):
             out.setdefault(r["publication"], r)
         if got >= min(total, 2000):
             break
-        time.sleep(1.5)
+        time.sleep(6)                                # OPS allows ~15 searches a minute
         _, rows = page(tok, cql, got + 1); got += len(rows)
 
 
@@ -122,14 +162,20 @@ def main():
         total, _ = page(tok, 'ta all "shunt trip"', 1)
         print(f"OK: keys accepted, OPS reachable (test query: {total} hits)"); return
     outdir = ROOT / "ops-results"; outdir.mkdir(exist_ok=True)
-    for name, base in QUERIES:
+    only = [a for a in sys.argv[1:] if not a.startswith("-")]      # e.g. q9 q10 ... ; none = all
+    for name, base, *dates in QUERIES:
+        if only and name.split("_")[0] not in only:
+            continue
         out = {}
-        run(tok, base, D0, D1, out)
+        try:
+            run(tok, base, *(dates or (D0, D1)), out)
+        except TooWide as e:
+            print(f"{name}: SKIPPED, {e.args[0]} hits - far too wide, narrow the query   [{base}]"); continue
         with open(outdir / f"{name}.csv", "w", newline="", encoding="utf-8-sig") as f:
             w = csv.DictWriter(f, ["publication", "title", "applicant", "publication_date", "abstract"])
             w.writeheader(); w.writerows(out.values())
         print(f"{name}: {len(out)} documents -> {outdir / (name + '.csv')}   [{base}]")
-        time.sleep(2)
+        time.sleep(6)
 
 
 if __name__ == "__main__":

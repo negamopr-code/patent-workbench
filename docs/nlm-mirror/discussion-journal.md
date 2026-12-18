@@ -3881,3 +3881,35 @@ Candidates pane on every tab: "📄 <tab>-candidates.csv — N documents, downlo
 **Open.** Full-text fetch of tab 16 stopped at 102 fetched / 58 errors / 738 pending: 56 errors are
 "Google Patents HTTP 429" (rate limit from this address); the redeploy ended the running fetch and
 it was not restarted. Proposed: fetch only what the user shortlists after screening the CSV.
+
+## 2026-12-18 ~14:05–15:15 UTC — EPO OPS round 2 (q9–q20): 1,087 publications, 952 new candidates into exam_183
+
+**USER (verbatim):** "now run this one and make another csv list and add it to the tab" + pasted
+q9–q20 (subgroup reruns `…/low`, classes from the closest documents H01H83/20, H01H47/00, H02H1/06,
+H02J9/06, the feature in words, the applicant's own filings ALPHA ESS / NEOVOLTAIC, and earlier
+applications published 2023-06-01…2024-12-31). Then: "take your time", "commit and push when done".
+
+**Done.** All twelve ran: q9 36 · q10 173 · q11 58 · q12 38 · q13 138 · q14 221 · q15 185 · q16 142 ·
+q17 21 · q18 35 · q19 53 · q20 7 = **1,087 unique** (1,083 with abstract), 118 of them already in
+round 1. File `ops-results/round2_q9-q20_combined.csv` (column `already_in_round1`). DB backed up
+(`/data/backups/workbench-20261218-pre-epo-ops-round2.db`); 952 new candidates inserted into tab 16
+(source `epo-ops`, title/abstract/note prefilled, **no fetch started**), 117 were already there
+(note extended "also round 2: q…"), 18 refused by the number check (15 `JPH…`, `JPWO2014068874A1`,
+`MTP1072B`, `TWI686833B`, `TWM582683U`). Tab 16 now 1,850 candidates: 102 fetched, 58 errors,
+1,690 pending.
+
+**Two queries changed from the pasted wording (OPS word-splits inside quotes):**
+- q18 `pa any "ALPHA ESS"` = ALPHA **or** ESS → 13,335 hits; ran `pa="ALPHA ESS"` (35, all ALPHA ESS CO LTD).
+- q16 `ta any "self-powered"` = self **or** powered → 31,963 hits; ran `ta="self-powered"` (142).
+  Same effect sits unnoticed in round-1 q8 (`"fail-safe failsafe watchdog"` = fail or safe or …).
+
+**OPS lessons (now in `scripts/ops_search.py`).** `/low` after the symbol (or `cpc=/low X`) includes
+subgroups — verified: H02H3/24 51 → 91. Search quota ≈ 15 requests a minute; above it OPS answers
+403 `CLIENT.RobotDetected` — the script now waits 6 s between requests, waits out busy periods,
+renews the 20-minute token, and refuses any query above 10,000 hits instead of paging it (paging the
+32k q16 is what got us flagged). One run was killed by the low-memory reaper (VM 668 MB available,
+glottos-autopilot render 2.8 GB) — rerun in the foreground.
+
+**Open.** H02J9/06 = emergency / standby supply with automatic change-over (UPS) — matches what the
+Claude app assumed. Full-text fetch of tab 16 still stopped (Google Patents 429). JPH / JPWO / TW-M /
+MT numbers are refused by `patents.is_plausible`.
